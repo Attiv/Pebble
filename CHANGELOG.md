@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Send can be taken back. Pressing Send freezes the compose form, builds the outgoing message, and holds it for five seconds with a countdown in the header; the button in the same place becomes "Undo send", and `Escape` does the same thing. Only when the window closes does the message reach the server, so nothing is left behind on the provider and cancelling restores the view untouched — attachments are still staged, the draft is still saved, the cursor is where it was. The form is frozen on purpose: the payload was built from exactly that content, and letting it change would send something the user never saw. A failed send reopens the form with the error as before, and the window is skipped entirely when its length is zero.
+
+### Fixed
+
+- Background mail polling now honors the selected realtime, balanced, or battery-saving interval instead of always slowing to at least two minutes when the window loses focus. Failure backoff and manual-only sync remain unchanged.
+- IMAP keeps a periodic new-mail check alongside IDLE and catches up whenever its push connection connects or reconnects, so a missed notification or reconnecting watcher no longer leaves delivery waiting for window focus or the full reconciliation pass.
+
 ## [0.1.10] - 2026-11-03
 
 ### Added

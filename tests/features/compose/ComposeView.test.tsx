@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
     cc: [] as string[],
     bcc: [] as string[],
   },
+  undoWindowMs: 0,
 }));
 
 vi.mock("react-i18next", () => ({
@@ -81,6 +82,13 @@ vi.mock("../../../src/hooks/mutations", () => ({
     isPending: false,
     mutate: mocks.mutate,
   }),
+}));
+
+// Most tests here care about what leaves the compose view, not about the undo
+// window, so they run with it closed (0 = send immediately). The tests that do
+// exercise it raise it to a few hundred milliseconds.
+vi.mock("../../../src/lib/sendUndo", () => ({
+  sendUndoWindowMs: () => mocks.undoWindowMs,
 }));
 
 vi.mock("../../../src/hooks/useComposeRecipients", () => ({
@@ -263,6 +271,7 @@ describe("ComposeView", () => {
     mocks.recipients.to = ["to@example.com"];
     mocks.recipients.cc = [];
     mocks.recipients.bcc = [];
+    mocks.undoWindowMs = 0;
     mocks.loadDraftFromStorage.mockReturnValue(null);
     vi.mocked(deleteDraft).mockReset();
     vi.mocked(deleteDraft).mockResolvedValue(undefined);
@@ -342,6 +351,54 @@ describe("ComposeView", () => {
       expect.objectContaining({ to: ["typed@example.com"] }),
       expect.any(Object),
     ));
+  });
+
+  it("holds the message through the undo window before handing it over", async () => {
+    mocks.undoWindowMs = 400;
+
+    render(<ComposeView />);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    // The fixture has no subject, so Send first awaits the "send anyway?"
+    // confirmation; flush that microtask before looking at the header.
+    await act(async () => {});
+
+    expect(screen.getByRole("button", { name: /Undo send/ })).toBeTruthy();
+    expect(mocks.mutate).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledOnce());
+  });
+
+  it("takes the message back when undo is pressed", async () => {
+    mocks.undoWindowMs = 400;
+
+    render(<ComposeView />);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: /Undo send/ }));
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+
+    expect(mocks.mutate).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+  });
+
+  it("treats Escape inside the window as undo rather than leaving compose", async () => {
+    mocks.undoWindowMs = 400;
+
+    render(<ComposeView />);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await act(async () => {});
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+
+    expect(mocks.mutate).not.toHaveBeenCalled();
+    expect(mocks.closeCompose).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
   });
 
   it("keeps the original message visible while replying", () => {

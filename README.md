@@ -102,6 +102,7 @@ This fork shares `v0.1.5` with upstream and has diverged since. Everything below
 ### Writing
 
 - Reply and forward keep the original beside the editor — right on wide screens, above on narrow ones — and render a forward chain as a read-only card instead of flattening tables into the editor. Drafts autosave the quoted context too.
+- Send is no longer instant: the message is held for five seconds while a countdown runs in the header, and either the Undo button or `Escape` takes it back before it reaches the server. The compose form is frozen meanwhile, so what leaves is exactly what was on screen.
 
 ### Interface
 

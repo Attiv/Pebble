@@ -2,7 +2,7 @@ import { senderIdentityLabel } from "@/lib/accountIdentity";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { EditorContent } from "@tiptap/react";
 import {
-  ArrowLeft, Send, X, AlertCircle,
+  ArrowLeft, Send, X, AlertCircle, Clock, Undo2,
   Type, FileCode2, Hash, Eye, EyeOff,
   Paperclip, FileText, Trash2, BookTemplate,
 } from "lucide-react";
@@ -11,6 +11,8 @@ import { useMailStore } from "@/stores/mail.store";
 import { useComposeStore } from "@/stores/compose.store";
 import { useAccountsQuery } from "@/hooks/queries";
 import { useSendEmailMutation } from "@/hooks/mutations";
+import type { SendEmailParams } from "@/hooks/mutations/useSendEmailMutation";
+import { sendUndoWindowMs } from "@/lib/sendUndo";
 import ContactAutocomplete from "@/components/ContactAutocomplete";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { listTemplates, saveTemplate, deleteTemplate } from "@/lib/templates";
@@ -54,6 +56,13 @@ function ComposeViewInner({ accounts, accountsLoaded }: { accounts: Account[]; a
   const [isDiscarding, setIsDiscarding] = useState(false);
   const sendInProgressRef = useRef(false);
   const [sendInProgress, setSendInProgress] = useState(false);
+  // A send that has been requested but not handed to the server yet. Holding
+  // the built payload (rather than reading the form again later) is what makes
+  // undo exact: cancelling restores nothing, because nothing was torn down.
+  const pendingSendRef = useRef<{ params: SendEmailParams; deadline: number } | null>(null);
+  const sendUndoTimerRef = useRef<number | null>(null);
+  const undoBarRef = useRef<HTMLDivElement | null>(null);
+  const [undoRemainingMs, setUndoRemainingMs] = useState<number | null>(null);
 
   const isReply = composeMode === "reply" || composeMode === "reply-all";
   const restoredDraft = useRef(
@@ -370,42 +379,120 @@ function ComposeViewInner({ accounts, accountsLoaded }: { accounts: Account[]; a
         ? composeReplyTo.message_id_header
         : undefined;
 
-    sendMutation.mutate(
-      {
-        accountId: fromAccountId,
-        to: finalTo,
-        cc: finalCc,
-        bcc: finalBcc,
-        subject: finalSubject,
-        bodyText: outgoingBodyText,
-        bodyHtml: outgoingBodyHtml || undefined,
-        inReplyTo: inReplyTo || undefined,
-        attachmentPaths: attachmentsRef.current.length > 0
-          ? attachmentsRef.current.map((attachment) => attachment.path)
-          : undefined,
-      },
-      {
-        onSuccess: () => {
-          void (async () => {
-            try {
-              await cleanupSavedDrafts("send");
-              await cleanupAllStagedAttachments();
-            } finally {
-              clearDraftStorage();
-              useComposeStore.getState().setComposeDirty(false);
-              closeCompose();
-            }
-          })();
-        },
-        onError: (e) => {
-          sendInProgressRef.current = false;
-          setSendInProgress(false);
-          const msg = e instanceof Error ? e.message : String(e);
-          setSendError(msg || t("compose.sendError", "Failed to send"));
-        },
-      },
-    );
+    const params: SendEmailParams = {
+      accountId: fromAccountId,
+      to: finalTo,
+      cc: finalCc,
+      bcc: finalBcc,
+      subject: finalSubject,
+      bodyText: outgoingBodyText,
+      bodyHtml: outgoingBodyHtml || undefined,
+      inReplyTo: inReplyTo || undefined,
+      attachmentPaths: attachmentsRef.current.length > 0
+        ? attachmentsRef.current.map((attachment) => attachment.path)
+        : undefined,
+    };
+
+    // Validation is done; from here the message is a request rather than an
+    // action. Unlock the view so the countdown's Undo button is reachable, and
+    // let the window decide when the payload actually leaves.
+    setSendInProgress(false);
+    const windowMs = sendUndoWindowMs();
+    if (windowMs <= 0) {
+      dispatchSend(params);
+      return;
+    }
+
+    const deadline = Date.now() + windowMs;
+    pendingSendRef.current = { params, deadline };
+    setUndoRemainingMs(windowMs);
+    sendUndoTimerRef.current = window.setInterval(() => {
+      const remaining = Math.max(0, deadline - Date.now());
+      // The bar is written straight to the DOM: re-rendering a compose view ten
+      // times a second to move a two-pixel line is not a trade worth making.
+      if (undoBarRef.current) {
+        undoBarRef.current.style.transform = `scaleX(${remaining / windowMs})`;
+      }
+      if (remaining <= 0) {
+        const pending = pendingSendRef.current;
+        if (pending) dispatchSend(pending.params);
+        return;
+      }
+      // Only the whole-second label needs a render.
+      setUndoRemainingMs((previous) =>
+        previous !== null && Math.ceil(previous / 1000) === Math.ceil(remaining / 1000)
+          ? previous
+          : remaining,
+      );
+    }, 100);
   }
+
+  /** Hands a fully built message to the server. */
+  function dispatchSend(params: SendEmailParams) {
+    pendingSendRef.current = null;
+    if (sendUndoTimerRef.current !== null) {
+      window.clearInterval(sendUndoTimerRef.current);
+      sendUndoTimerRef.current = null;
+    }
+    setUndoRemainingMs(null);
+    setSendInProgress(true);
+    sendMutation.mutate(params, {
+      onSuccess: () => {
+        void (async () => {
+          try {
+            await cleanupSavedDrafts("send");
+            await cleanupAllStagedAttachments();
+          } finally {
+            clearDraftStorage();
+            useComposeStore.getState().setComposeDirty(false);
+            closeCompose();
+          }
+        })();
+      },
+      onError: (e) => {
+        sendInProgressRef.current = false;
+        setSendInProgress(false);
+        const msg = e instanceof Error ? e.message : String(e);
+        setSendError(msg || t("compose.sendError", "Failed to send"));
+      },
+    });
+  }
+
+  /** Takes back a send that has not left yet; the compose view is untouched. */
+  function cancelPendingSend() {
+    pendingSendRef.current = null;
+    if (sendUndoTimerRef.current !== null) {
+      window.clearInterval(sendUndoTimerRef.current);
+      sendUndoTimerRef.current = null;
+    }
+    setUndoRemainingMs(null);
+    sendInProgressRef.current = false;
+    setSendInProgress(false);
+    // The countdown disappears on its own, so say out loud that nothing left.
+    useToastStore.getState().addToast({
+      type: "info",
+      message: t("compose.sendCancelled", "Send cancelled"),
+    });
+  }
+
+  const pendingSendActive = undoRemainingMs !== null;
+  const cancelPendingSendRef = useRef(cancelPendingSend);
+  cancelPendingSendRef.current = cancelPendingSend;
+
+  // Escape inside the window means "take it back", not "leave compose" — a
+  // capture-phase listener runs before the app-wide close-modal shortcut, which
+  // would otherwise open the discard dialog over a message that is still here.
+  useEffect(() => {
+    if (!pendingSendActive) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelPendingSendRef.current();
+    }
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [pendingSendActive]);
 
   async function handleDiscard() {
     if (discardInProgressRef.current || sendInProgressRef.current) return;
@@ -462,8 +549,13 @@ function ComposeViewInner({ accounts, accountsLoaded }: { accounts: Account[]; a
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
           <button
             onClick={closeCompose}
-            style={composeStyles.backBtn}
-            onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "var(--color-bg-hover, rgba(0,0,0,0.04))"; }}
+            disabled={sendInProgress || pendingSendActive}
+            style={{
+              ...composeStyles.backBtn,
+              opacity: sendInProgress || pendingSendActive ? 0.4 : 1,
+              cursor: sendInProgress || pendingSendActive ? "default" : "pointer",
+            }}
+            onMouseEnter={(e) => { if (!e.currentTarget.disabled) e.currentTarget.style.backgroundColor = "var(--color-bg-hover, rgba(0,0,0,0.04))"; }}
             onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "transparent"; }}
           >
             <ArrowLeft size={16} />
@@ -473,23 +565,73 @@ function ComposeViewInner({ accounts, accountsLoaded }: { accounts: Account[]; a
             {title}
           </span>
         </div>
-        <button
-          onClick={handleSend}
-          disabled={sendDisabled}
+        {pendingSendActive ? (
+          <button
+            onClick={cancelPendingSend}
+            title={t("compose.undoSendHint", "This message hasn't been sent yet.")}
+            style={{
+              display: "flex", alignItems: "center", gap: "6px",
+              padding: "7px 16px",
+              backgroundColor: "var(--color-bg-hover, rgba(0,0,0,0.04))",
+              color: "var(--color-text-primary)",
+              border: "1px solid var(--color-border)",
+              borderRadius: "6px",
+              cursor: "pointer",
+              fontSize: "13px", fontWeight: 500,
+            }}
+          >
+            <Undo2 size={14} />
+            {`${t("compose.undoSend", "Undo send")} · ${Math.ceil((undoRemainingMs ?? 0) / 1000)}s`}
+          </button>
+        ) : (
+          <button
+            onClick={handleSend}
+            disabled={sendDisabled}
+            style={{
+              display: "flex", alignItems: "center", gap: "6px",
+              padding: "7px 20px",
+              backgroundColor: sendInProgress || sendMutation.isPending ? "var(--color-text-secondary)" : "var(--color-accent, #2563eb)",
+              color: "#fff", border: "none", borderRadius: "6px",
+              cursor: sendDisabled ? "default" : "pointer",
+              opacity: hasToRecipient ? 1 : 0.5,
+              fontSize: "13px", fontWeight: 500,
+            }}
+          >
+            <Send size={14} />
+            {sendInProgress || sendMutation.isPending ? t("compose.sending", "Sending...") : t("compose.send", "Send")}
+          </button>
+        )}
+      </div>
+
+      {/* The message is built but still on this machine — the bar is the window
+          in which it can be taken back. */}
+      {pendingSendActive && (
+        <div
+          role="status"
+          aria-live="polite"
           style={{
-            display: "flex", alignItems: "center", gap: "6px",
+            position: "relative",
+            display: "flex", alignItems: "center", gap: "8px",
             padding: "7px 20px",
-            backgroundColor: sendInProgress || sendMutation.isPending ? "var(--color-text-secondary)" : "var(--color-accent, #2563eb)",
-            color: "#fff", border: "none", borderRadius: "6px",
-            cursor: sendDisabled ? "default" : "pointer",
-            opacity: hasToRecipient ? 1 : 0.5,
-            fontSize: "13px", fontWeight: 500,
+            fontSize: "12px",
+            color: "var(--color-text-secondary)",
+            borderBottom: "1px solid var(--color-border)",
+            flexShrink: 0,
           }}
         >
-          <Send size={14} />
-          {sendInProgress || sendMutation.isPending ? t("compose.sending", "Sending...") : t("compose.send", "Send")}
-        </button>
-      </div>
+          <Clock size={13} />
+          <span>{t("compose.undoSendHint", "This message hasn't been sent yet.")}</span>
+          <div
+            ref={undoBarRef}
+            aria-hidden="true"
+            style={{
+              position: "absolute", left: 0, bottom: 0, height: "2px", width: "100%",
+              transformOrigin: "left center",
+              backgroundColor: "var(--color-accent, #2563eb)",
+            }}
+          />
+        </div>
+      )}
 
       {/* Error banner */}
       {sendError && (
@@ -514,7 +656,14 @@ function ComposeViewInner({ accounts, accountsLoaded }: { accounts: Account[]; a
       )}
 
       {/* Fields + Editor */}
-      <div className="scroll-region compose-scroll" style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0, overflow: "auto" }}>
+      {/* Frozen while the undo window runs: the payload was built from this
+          exact content, so letting it change would send something the user
+          never saw. The header stays live because Undo lives there. */}
+      <div
+        className="scroll-region compose-scroll"
+        inert={pendingSendActive}
+        style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0, overflow: "auto" }}
+      >
         <div className={`compose-form-shell${isReply && composeReplyTo ? " compose-form-shell--with-context" : ""}`}>
           {/* From */}
           {accounts.length > 0 && (
