@@ -25,6 +25,7 @@ pub mod network;
 pub mod notifications;
 pub mod oauth;
 pub mod pending_mail_ops;
+pub mod push;
 pub(crate) mod read_flags;
 pub mod rules;
 pub mod search;

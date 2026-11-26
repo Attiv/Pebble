@@ -11,6 +11,8 @@ members = [
     "crates/pebble-ai",
     "crates/pebble-crypto",
     "crates/pebble-oauth",
+    "crates/pebble-nse",
+    "apps/push-server",
 ]
 resolver = "2"
 
@@ -22,11 +24,11 @@ uuid = { version = "1", features = ["v4", "serde"] }
 tracing = "0.1"
 tokio = { version = "1", features = ["full"] }
 rusqlite = { version = "0.39", features = ["bundled"] }
-tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }
+tauri = { version = "2", features = ["protocol-asset"] }
 tauri-build = { version = "2", features = [] }
 async-imap = { version = "0.10", default-features = false, features = ["runtime-tokio"] }
-tokio-rustls = "0.26"
-rustls = { version = "0.23", features = ["aws_lc_rs", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "logging", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
 webpki-roots = "0.26"
 mail-parser = "0.9"
 tantivy = "0.22"

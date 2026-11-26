@@ -1,19 +1,25 @@
 use pebble_core::{PebbleError, Result};
+#[cfg(not(target_os = "android"))]
 use rand::RngCore;
+#[cfg(not(target_os = "android"))]
 use tracing::{info, warn};
 use zeroize::Zeroizing;
 
+#[cfg(not(target_os = "android"))]
 const SERVICE_NAME: &str = "com.pebble.email";
+#[cfg(not(target_os = "android"))]
 const KEY_ENTRY: &str = "master-dek";
 const DEK_LEN: usize = 32;
 
 pub struct KeyStore;
 
+#[cfg(not(target_os = "android"))]
 trait DekCredential {
     fn get_secret(&self) -> std::result::Result<Vec<u8>, keyring::Error>;
     fn set_secret(&self, secret: &[u8]) -> std::result::Result<(), keyring::Error>;
 }
 
+#[cfg(not(target_os = "android"))]
 impl DekCredential for keyring::Entry {
     fn get_secret(&self) -> std::result::Result<Vec<u8>, keyring::Error> {
         keyring::Entry::get_secret(self)
@@ -31,25 +37,43 @@ impl KeyStore {
     /// safely through string-based keychain backends and survive kernel-keyring
     /// serialisation.
     pub fn get_or_create_dek() -> Result<Zeroizing<[u8; DEK_LEN]>> {
-        let entry = keyring::Entry::new(SERVICE_NAME, KEY_ENTRY)
-            .map_err(|e| PebbleError::Auth(format!("Keyring entry error: {e}")))?;
+        #[cfg(not(target_os = "android"))]
+        {
+            let entry = keyring::Entry::new(SERVICE_NAME, KEY_ENTRY)
+                .map_err(|e| PebbleError::Auth(format!("Keyring entry error: {e}")))?;
 
-        get_or_create_dek_from_credential(&entry)
+            get_or_create_dek_from_credential(&entry)
+        }
+        #[cfg(target_os = "android")]
+        {
+            Err(PebbleError::Auth(
+                "Android requires initializing CryptoService via Android Keystore and CryptoService::from_key_hex"
+                    .to_string(),
+            ))
+        }
     }
 
     /// Delete the DEK from the OS credential store.
     pub fn delete_dek() -> Result<()> {
-        let entry = keyring::Entry::new(SERVICE_NAME, KEY_ENTRY)
-            .map_err(|e| PebbleError::Auth(format!("Keyring entry error: {e}")))?;
-        match entry.delete_credential() {
-            Ok(()) => Ok(()),
-            Err(keyring::Error::NoEntry) => Ok(()), // Already gone
-            Err(e) => Err(PebbleError::Auth(format!("Failed to delete DEK: {e}"))),
+        #[cfg(not(target_os = "android"))]
+        {
+            let entry = keyring::Entry::new(SERVICE_NAME, KEY_ENTRY)
+                .map_err(|e| PebbleError::Auth(format!("Keyring entry error: {e}")))?;
+            match entry.delete_credential() {
+                Ok(()) => Ok(()),
+                Err(keyring::Error::NoEntry) => Ok(()), // Already gone
+                Err(e) => Err(PebbleError::Auth(format!("Failed to delete DEK: {e}"))),
+            }
+        }
+        #[cfg(target_os = "android")]
+        {
+            Ok(())
         }
     }
 }
 
 /// Decode a 32-byte key from its hex representation.
+#[cfg(not(target_os = "android"))]
 fn decode_hex(hex_data: &[u8]) -> std::result::Result<Zeroizing<[u8; DEK_LEN]>, ()> {
     let hex_str = std::str::from_utf8(hex_data).map_err(|_| ())?;
     let bytes = Zeroizing::new(hex::decode(hex_str).map_err(|_| ())?);
@@ -61,6 +85,7 @@ fn decode_hex(hex_data: &[u8]) -> std::result::Result<Zeroizing<[u8; DEK_LEN]>, 
     Ok(key)
 }
 
+#[cfg(not(target_os = "android"))]
 fn get_or_create_dek_from_credential(
     credential: &impl DekCredential,
 ) -> Result<Zeroizing<[u8; DEK_LEN]>> {
@@ -94,6 +119,7 @@ fn get_or_create_dek_from_credential(
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn generate_and_store_dek(credential: &impl DekCredential) -> Result<Zeroizing<[u8; DEK_LEN]>> {
     let mut key = Zeroizing::new([0u8; DEK_LEN]);
     rand::thread_rng().fill_bytes(&mut *key);
@@ -104,7 +130,7 @@ fn generate_and_store_dek(credential: &impl DekCredential) -> Result<Zeroizing<[
     Ok(key)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "android")))]
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};

@@ -42,6 +42,8 @@ export type {
   PendingMailOp,
   PendingMailOpsSummary,
   PrivacyMode,
+  PushConfigView,
+  MobilePushPermissionState,
   RenderedHtml,
   Rule,
   SearchHit,
@@ -85,6 +87,8 @@ import type {
   PendingMailOp,
   PendingMailOpsSummary,
   PrivacyMode,
+  PushConfigView,
+  MobilePushPermissionState,
   RenderedHtml,
   Rule,
   SearchHit,
@@ -1045,4 +1049,50 @@ export async function setXOAuth2Refresh(input: XOAuth2RefreshInput): Promise<voi
 
 export async function getXOAuth2Status(accountId: string): Promise<XOAuth2Status> {
   return invoke<XOAuth2Status>("get_xoauth2_status", { accountId });
+}
+
+// ─── Mobile Push & Lifecycle API ─────────────────────────────────────────────
+
+export async function getMobilePushPermission(): Promise<MobilePushPermissionState> {
+  return invoke<MobilePushPermissionState>("get_mobile_push_permission");
+}
+
+export async function requestMobilePushPermission(): Promise<MobilePushPermissionState> {
+  return invoke<MobilePushPermissionState>("request_mobile_push_permission");
+}
+
+export async function getPushConfig(): Promise<PushConfigView> {
+  return invoke<PushConfigView>("get_push_config");
+}
+
+export async function savePushSettings(enabled: boolean, serverUrl: string): Promise<PushConfigView> {
+  return invoke<PushConfigView>("save_push_settings", { enabled, serverUrl });
+}
+
+export async function registerPushDevice(
+  platform: "ios" | "android",
+  pushToken: string,
+  bundleId?: string,
+): Promise<PushConfigView> {
+  return invoke<PushConfigView>("register_push_device", {
+    platform,
+    pushToken,
+    bundleId: bundleId ?? null,
+  });
+}
+
+export async function syncPushWatches(): Promise<number> {
+  return invoke<number>("sync_push_watches");
+}
+
+export async function unregisterPushDevice(): Promise<PushConfigView> {
+  return invoke<PushConfigView>("unregister_push_device");
+}
+
+export async function mobileAppLifecycle(lifecycleState: "foreground" | "background"): Promise<void> {
+  return invoke<void>("mobile_app_lifecycle", { lifecycleState });
+}
+
+export async function submitMobileOAuthCallback(callbackUrl: string): Promise<boolean> {
+  return invoke<boolean>("submit_mobile_oauth_callback", { callbackUrl });
 }

@@ -15,7 +15,6 @@ tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 tokio = { workspace = true }
-opener = "0.7"
 pebble-core = { path = "../crates/pebble-core" }
 pebble-store = { path = "../crates/pebble-store" }
 pebble-privacy = { path = "../crates/pebble-privacy" }
@@ -44,7 +43,12 @@ notify-rust = "4"
 [target.'cfg(target_os = "macos")'.dependencies]
 mac-notification-sys = "0.6"
 
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6"
+
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+tauri = { workspace = true, features = ["tray-icon"] }
+opener = "0.7"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-autostart = "2"
 

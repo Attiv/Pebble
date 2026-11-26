@@ -1,0 +1,295 @@
+@import "tailwindcss" source(none);
+@source "../**/*.{ts,tsx}";
+
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --kb-offset: 0px;
+  --mobile-bar-bg: color-mix(in srgb, var(--color-sidebar-bg) 88%, transparent);
+  --mobile-surface: var(--color-main-bg);
+  --mobile-card: var(--color-sidebar-bg);
+  --mobile-curve-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --mobile-curve-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html,
+body,
+#root {
+  position: fixed;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-font-smoothing: antialiased;
+  background-color: var(--mobile-surface);
+  color: var(--color-text-primary);
+}
+
+.mobile-shell {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background: var(--mobile-surface);
+}
+
+.mobile-topbar {
+  flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: calc(52px + var(--sat));
+  padding: calc(var(--sat) + 6px) calc(14px + var(--sar)) 8px calc(14px + var(--sal));
+  background: var(--mobile-bar-bg);
+  backdrop-filter: blur(20px) saturate(1.1);
+  -webkit-backdrop-filter: blur(20px) saturate(1.1);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.mobile-tabbar {
+  flex-shrink: 0;
+  position: relative;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 4px calc(8px + var(--sar)) calc(4px + var(--sab)) calc(8px + var(--sal));
+  background: var(--mobile-bar-bg);
+  backdrop-filter: blur(20px) saturate(1.1);
+  -webkit-backdrop-filter: blur(20px) saturate(1.1);
+  border-top: 1px solid var(--color-border);
+}
+
+.mobile-tap {
+  touch-action: manipulation;
+  user-select: none;
+  min-height: 44px;
+  min-width: 44px;
+  transition: transform 120ms var(--mobile-curve-enter), opacity 120ms ease;
+}
+
+.mobile-tap:active {
+  transform: scale(0.96);
+  opacity: 0.78;
+}
+
+.mobile-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+/* Stack push view (Message Detail / Thread) */
+.mobile-stack-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  background: var(--mobile-surface);
+  transform: translateX(0);
+  transition: transform 280ms var(--mobile-curve-drawer), opacity 220ms ease;
+}
+
+@starting-style {
+  .mobile-stack-overlay {
+    transform: translateX(28px);
+    opacity: 0;
+  }
+}
+
+/* Bottom sheet / Drawer overlay */
+.mobile-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: rgba(0, 0, 0, 0.36);
+  transition: opacity 220ms ease;
+}
+
+@starting-style {
+  .mobile-sheet-backdrop {
+    opacity: 0;
+  }
+}
+
+.mobile-sheet-panel {
+  max-height: 82%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 20px 20px 0 0;
+  background: var(--mobile-surface);
+  padding-bottom: calc(12px + var(--sab));
+  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.18);
+  transform: translateY(0);
+  transition: transform 260ms var(--mobile-curve-drawer);
+}
+
+@starting-style {
+  .mobile-sheet-panel {
+    transform: translateY(100%);
+  }
+}
+
+.mobile-compose-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  background: var(--mobile-surface);
+  padding-bottom: var(--kb-offset);
+  transform: translateY(0);
+  transition: transform 260ms var(--mobile-curve-drawer), opacity 200ms ease;
+}
+
+@starting-style {
+  .mobile-compose-modal {
+    transform: translateY(36px);
+    opacity: 0;
+  }
+}
+
+.mobile-fab {
+  position: fixed;
+  right: calc(18px + var(--sar));
+  bottom: calc(68px + var(--sab));
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  border: none;
+  background: var(--color-accent);
+  color: #ffffff;
+  box-shadow: 0 6px 20px rgba(212, 113, 78, 0.38);
+  touch-action: manipulation;
+  transition: transform 140ms var(--mobile-curve-enter), opacity 140ms ease;
+}
+
+.mobile-fab:active {
+  transform: scale(0.93);
+}
+
+/* Email body wrapper prevents wide HTML tables from overflowing mobile viewport */
+.mobile-email-reader-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Mobile grouped settings list & sub-page wrapper for shared desktop Settings tabs */
+.mobile-settings-group {
+  border-radius: 14px;
+  border: 1px solid var(--color-border);
+  background: var(--mobile-card);
+  overflow: hidden;
+}
+
+.mobile-settings-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  min-height: 54px;
+  border: none;
+  border-top: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text-primary);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 120ms ease;
+}
+
+.mobile-settings-row:first-child {
+  border-top: none;
+}
+
+.mobile-settings-row:active {
+  background: var(--color-bg-hover);
+}
+
+.mobile-settings-panel {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  padding: 16px calc(14px + var(--sar)) calc(36px + var(--sab) + var(--kb-offset)) calc(14px + var(--sal));
+}
+
+.mobile-settings-panel > div,
+.mobile-settings-panel section {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+/* Keep wide data tables (e.g. PendingOpsTab) touch-scrollable without viewport overflow */
+.mobile-settings-panel table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Constrain desktop-sized dialogs inside shared settings tabs (e.g. Edit Account 480px) */
+.mobile-settings-panel [role="dialog"] > div {
+  max-width: calc(100vw - 24px) !important;
+  max-height: calc(100% - var(--sat) - var(--sab) - 32px) !important;
+}
+
+/* Prevent iOS WKWebView auto-zoom on focused inputs (< 16px) and keep controls in bounds */
+.mobile-settings-panel input[type="text"],
+.mobile-settings-panel input[type="email"],
+.mobile-settings-panel input[type="password"],
+.mobile-settings-panel input[type="url"],
+.mobile-settings-panel input[type="number"],
+.mobile-settings-panel select,
+.mobile-settings-panel textarea {
+  font-size: 16px !important;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-stack-overlay,
+  .mobile-sheet-backdrop,
+  .mobile-sheet-panel,
+  .mobile-compose-modal,
+  .mobile-tap,
+  .mobile-fab {
+    transition-duration: 1ms !important;
+  }
+}
+
+[data-motion="disabled"] .mobile-stack-overlay,
+[data-motion="disabled"] .mobile-sheet-backdrop,
+[data-motion="disabled"] .mobile-sheet-panel,
+[data-motion="disabled"] .mobile-compose-modal,
+[data-motion="disabled"] .mobile-tap,
+[data-motion="disabled"] .mobile-fab {
+  transition: none !important;
+}

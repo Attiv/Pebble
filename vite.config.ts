@@ -14,6 +14,8 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+      "@mobile": path.resolve(__dirname, "./apps/mobile/src"),
+      "@pebble/shared": path.resolve(__dirname, "./packages/shared/src"),
     },
   },
   server: {

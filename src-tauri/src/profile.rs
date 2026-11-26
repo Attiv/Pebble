@@ -108,18 +108,40 @@ pub fn resolve_profile_data_dir(
     Ok(fallback_app_data)
 }
 
+#[cfg(mobile)]
+pub const APP_GROUP_DIR_ENV_VAR: &str = "PEBBLE_APP_GROUP_DIR";
+
 pub fn resolve_app_profile_data_dir(
     app: &tauri::App,
 ) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let fallback_app_data = app.path().app_data_dir()?;
-    let current_exe = std::env::current_exe()?;
-    let exe_dir = current_exe
-        .parent()
-        .ok_or("Failed to resolve Pebble executable directory")?;
-    let env_profile_dir = std::env::var(PROFILE_ENV_VAR).ok();
 
-    resolve_profile_data_dir(exe_dir, fallback_app_data, env_profile_dir.as_deref())
-        .map_err(Into::into)
+    #[cfg(mobile)]
+    {
+        // On iOS, native AppDelegate sets PEBBLE_APP_GROUP_DIR to the App Group
+        // container (`group.com.vitta.pebble`) so UNNotificationServiceExtension
+        // shares the exact same SQLite database. On Android, never invoke
+        // `current_exe()` (points to `/system/bin/app_process64`).
+        if let Ok(group_dir) = std::env::var(APP_GROUP_DIR_ENV_VAR) {
+            let trimmed = group_dir.trim();
+            if !trimmed.is_empty() {
+                return Ok(PathBuf::from(trimmed));
+            }
+        }
+        Ok(fallback_app_data)
+    }
+
+    #[cfg(not(mobile))]
+    {
+        let current_exe = std::env::current_exe()?;
+        let exe_dir = current_exe
+            .parent()
+            .ok_or("Failed to resolve Pebble executable directory")?;
+        let env_profile_dir = std::env::var(PROFILE_ENV_VAR).ok();
+
+        resolve_profile_data_dir(exe_dir, fallback_app_data, env_profile_dir.as_deref())
+            .map_err(Into::into)
+    }
 }
 
 pub fn managed_app_data_dir<R: Runtime, M: Manager<R>>(manager: &M) -> Option<PathBuf> {

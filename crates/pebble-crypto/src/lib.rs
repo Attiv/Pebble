@@ -26,6 +26,25 @@ impl CryptoService {
         Self { dek: protected_dek }
     }
 
+    /// Construct the service from a 64-char hex-encoded 32-byte key (used by
+    /// mobile hardware keystores and server-side encryption).
+    pub fn from_key_hex(hex_key: &str) -> Result<Self> {
+        let trimmed = hex_key.trim();
+        let bytes = Zeroizing::new(
+            hex::decode(trimmed)
+                .map_err(|e| pebble_core::PebbleError::Auth(format!("Invalid DEK hex: {e}")))?,
+        );
+        if bytes.len() != 32 {
+            return Err(pebble_core::PebbleError::Auth(format!(
+                "Invalid DEK length: expected 32 bytes, got {}",
+                bytes.len()
+            )));
+        }
+        let mut dek = [0u8; 32];
+        dek.copy_from_slice(&bytes);
+        Ok(Self::from_key(dek))
+    }
+
     /// Encrypt plaintext bytes.
     pub fn encrypt(&self, plaintext: &[u8]) -> Result<Vec<u8>> {
         aes::encrypt(&self.dek, plaintext)

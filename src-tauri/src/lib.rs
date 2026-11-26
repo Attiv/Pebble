@@ -2,10 +2,13 @@ mod account_colors;
 mod badge;
 mod commands;
 mod events;
+#[cfg(target_os = "ios")]
+mod ios_push;
 mod profile;
 mod realtime;
 mod snooze_watcher;
 mod state;
+#[cfg(desktop)]
 mod window_state;
 
 use serde::Serialize;
@@ -13,18 +16,24 @@ use state::AppState;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
+#[cfg(desktop)]
 use tauri::{
     menu::{Menu, MenuBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Listener, Manager, Runtime, WindowEvent,
+    WindowEvent,
 };
+use tauri::{AppHandle, Emitter, Listener, Manager, Runtime};
 use tracing_subscriber::prelude::*;
 
 static LOG_GUARD: OnceLock<tracing_appender::non_blocking::WorkerGuard> = OnceLock::new();
+#[cfg(desktop)]
 const TRAY_SHOW_ID: &str = "tray-show";
+#[cfg(desktop)]
 const TRAY_HIDE_ID: &str = "tray-hide";
+#[cfg(desktop)]
 const TRAY_QUIT_ID: &str = "tray-quit";
 const DEEP_LINK_NEW_URL_EVENT: &str = "deep-link://new-url";
+const MOBILE_DEK_HEX_ENV_VAR: &str = "PEBBLE_MOBILE_DEK_HEX";
 
 #[derive(Default)]
 struct PendingMailtoUrls(Mutex<Vec<String>>);
@@ -81,6 +90,7 @@ fn get_index_path(app_data: &std::path::Path) -> Result<PathBuf, Box<dyn std::er
 
 fn restore_main_window<R: Runtime>(app: &AppHandle<R>) {
     commands::notifications::clear_attention_indicator(app);
+    #[cfg(desktop)]
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -88,6 +98,7 @@ fn restore_main_window<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+#[cfg(desktop)]
 fn hide_main_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
@@ -157,6 +168,7 @@ fn record_mailto_urls<R: Runtime>(app: &AppHandle<R>, urls: Vec<String>) {
     );
 }
 
+#[cfg(desktop)]
 fn build_tray_menu<R: Runtime, M: Manager<R>>(
     manager: &M,
     show_label: &str,
@@ -171,6 +183,7 @@ fn build_tray_menu<R: Runtime, M: Manager<R>>(
         .build()
 }
 
+#[cfg(desktop)]
 fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let menu = build_tray_menu(app, "Show Window", "Hide Window", "Quit Pebble")?;
     let icon = app
@@ -213,12 +226,20 @@ fn set_tray_menu_labels(
     hide_label: String,
     quit_label: String,
 ) -> Result<(), String> {
-    let menu =
-        build_tray_menu(&app, &show_label, &hide_label, &quit_label).map_err(|e| e.to_string())?;
-    let tray = app
-        .tray_by_id("main")
-        .ok_or_else(|| "tray icon is not initialized".to_string())?;
-    tray.set_menu(Some(menu)).map_err(|e| e.to_string())
+    #[cfg(desktop)]
+    {
+        let menu = build_tray_menu(&app, &show_label, &hide_label, &quit_label)
+            .map_err(|e| e.to_string())?;
+        let tray = app
+            .tray_by_id("main")
+            .ok_or_else(|| "tray icon is not initialized".to_string())?;
+        tray.set_menu(Some(menu)).map_err(|e| e.to_string())
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, show_label, hide_label, quit_label);
+        Ok(())
+    }
 }
 
 #[tauri::command]
@@ -245,6 +266,31 @@ fn should_prefer_wayland(
     wayland_display.is_some_and(|value| !value.is_empty())
         && (gdk_backend.is_none()
             || (is_appimage && gdk_backend == Some(std::ffi::OsStr::new("x11"))))
+}
+
+#[cfg(target_os = "ios")]
+fn configure_ios_webview_insets(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.with_webview(|platform_webview| unsafe {
+            use objc2::msg_send;
+            use objc2::runtime::{AnyObject, Bool};
+
+            let wk_webview = platform_webview.inner() as *mut AnyObject;
+            if wk_webview.is_null() {
+                return;
+            }
+            let scroll_view: *mut AnyObject = msg_send![wk_webview, scrollView];
+            if !scroll_view.is_null() {
+                // UIScrollViewContentInsetAdjustmentNever (2): prevent iOS 16+ WKWebView
+                // from injecting automatic safe-area insets on top of CSS `env(safe-area-inset-*)`,
+                // which leaves a large blank band at the bottom and shifts the page upward.
+                let _: () = msg_send![scroll_view, setContentInsetAdjustmentBehavior: 2_isize];
+                let _: () =
+                    msg_send![scroll_view, setAutomaticallyAdjustsScrollIndicatorInsets: Bool::NO];
+                let _: () = msg_send![scroll_view, setBounces: Bool::NO];
+            }
+        });
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -285,10 +331,9 @@ pub fn run() {
         ));
     }
 
-    builder
-        .plugin(tauri_plugin_deep_link::init())
-        .plugin(tauri_plugin_notification::init())
-        .on_window_event(|window, event| {
+    #[cfg(desktop)]
+    {
+        builder = builder.on_window_event(|window, event| {
             if window.label() != "main" {
                 return;
             }
@@ -320,14 +365,20 @@ pub fn run() {
                 // here rather than taken from the event, so a burst of events
                 // from one drag collapses to the position it ended at.
                 WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
-                    if let Some(state) = window.app_handle().try_state::<window_state::WindowState>()
+                    if let Some(state) =
+                        window.app_handle().try_state::<window_state::WindowState>()
                     {
                         state.record(window);
                     }
                 }
                 _ => {}
             }
-        })
+        });
+    }
+
+    builder
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let app_data = profile::resolve_app_profile_data_dir(app)?;
             std::fs::create_dir_all(&app_data)?;
@@ -371,6 +422,7 @@ pub fn run() {
             let startup_start = Instant::now();
             let mut startup_phase = startup_start;
             tracing::info!("[startup] tauri setup started");
+            #[cfg(desktop)]
             if let Err(e) = setup_tray(app) {
                 tracing::warn!("Failed to create system tray icon: {e}");
             }
@@ -383,18 +435,26 @@ pub fn run() {
                 let _ = window
                     .set_background_color(Some(tauri::window::Color(0xf8, 0xf7, 0xf5, 0xff)));
             }
+            #[cfg(target_os = "ios")]
+            {
+                configure_ios_webview_insets(app.handle());
+                ios_push::install_ios_push_delegate(app.handle());
+            }
             // Where the window was, and where it should remember being from
             // now on. Restoring is done on a hidden window on purpose: the
             // frontend shows it only once the UI has mounted, so the place it
             // appears in is the first place it is seen in.
-            let window_state = window_state::watch(&app_data);
-            // `Manager` exposes the webview window, and this module only deals
-            // with the window half of it.
-            if let Some(webview_window) = app.get_webview_window("main") {
-                let window: tauri::Window<_> = webview_window.as_ref().window();
-                window_state::restore(&window, window_state.path());
+            #[cfg(desktop)]
+            {
+                let window_state = window_state::watch(&app_data);
+                // `Manager` exposes the webview window, and this module only deals
+                // with the window half of it.
+                if let Some(webview_window) = app.get_webview_window("main") {
+                    let window: tauri::Window<_> = webview_window.as_ref().window();
+                    window_state::restore(&window, window_state.path());
+                }
+                app.manage(window_state);
             }
-            app.manage(window_state);
 
             app.manage(PendingMailtoUrls::default());
             // Owns the applied-count bookkeeping for the icon badge.
@@ -421,6 +481,12 @@ pub fn run() {
 
             let index_path = get_index_path(&app_data)?;
             tracing::info!("Search index path: {}", index_path.display());
+            #[cfg(mobile)]
+            let search = pebble_search::TantivySearch::open_with_heap_size(
+                &index_path,
+                pebble_search::MOBILE_WRITER_HEAP_BYTES,
+            )?;
+            #[cfg(not(mobile))]
             let search = pebble_search::TantivySearch::open(&index_path)?;
             let search_needs_reindex = search.needs_reindex();
             tracing::info!("Search index initialized successfully");
@@ -431,7 +497,12 @@ pub fn run() {
             // runs inside the background reindex task below, so startup can
             // proceed without waiting on a full-table scan.
 
-            let crypto = pebble_crypto::CryptoService::init()?;
+            let crypto = match std::env::var(MOBILE_DEK_HEX_ENV_VAR) {
+                Ok(hex_key) if !hex_key.trim().is_empty() => {
+                    pebble_crypto::CryptoService::from_key_hex(&hex_key)?
+                }
+                _ => pebble_crypto::CryptoService::init()?,
+            };
             tracing::info!("Crypto service initialized successfully");
             log_startup_phase(startup_start, &mut startup_phase, "crypto service initialized");
 
@@ -450,7 +521,23 @@ pub fn run() {
             let app_handle = app.handle().clone();
             let app_for_deep_link = app_handle.clone();
             app.listen(DEEP_LINK_NEW_URL_EVENT, move |event| {
-                let urls = mailto_urls_from_deep_link_payload(event.payload());
+                let payload = event.payload();
+                if payload.contains("oauth/callback") || payload.contains("oauth2redirect") {
+                    let raw_urls: Vec<String> = serde_json::from_str(payload)
+                        .or_else(|_| serde_json::from_str::<String>(payload).map(|u| vec![u]))
+                        .unwrap_or_else(|_| vec![payload.to_string()]);
+                    let app_clone = app_for_deep_link.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Some(state) = app_clone.try_state::<AppState>() {
+                            for url in raw_urls {
+                                let _ =
+                                    commands::oauth::resolve_mobile_oauth_callback(&state, &url)
+                                        .await;
+                            }
+                        }
+                    });
+                }
+                let urls = mailto_urls_from_deep_link_payload(payload);
                 record_mailto_urls(&app_for_deep_link, urls);
             });
             record_mailto_urls(
@@ -656,6 +743,7 @@ pub fn run() {
             commands::threads::list_thread_messages,
             commands::threads::list_threads,
             commands::oauth::complete_oauth_flow,
+            commands::oauth::submit_mobile_oauth_callback,
             commands::oauth::preview_oauth_identity,
             commands::oauth::apply_oauth_identity,
             commands::oauth::get_oauth_account_proxy,
@@ -699,6 +787,14 @@ pub fn run() {
             commands::notifications::get_notification_status,
             commands::notifications::show_test_notification,
             commands::notifications::clear_notification_attention,
+            commands::push::get_mobile_push_permission,
+            commands::push::request_mobile_push_permission,
+            commands::push::get_push_config,
+            commands::push::save_push_settings,
+            commands::push::register_push_device,
+            commands::push::sync_push_watches,
+            commands::push::unregister_push_device,
+            commands::push::mobile_app_lifecycle,
             commands::pending_mail_ops::get_pending_mail_ops_summary,
             commands::pending_mail_ops::list_pending_mail_ops,
             commands::pending_mail_ops::dismiss_failed_pending_mail_ops,
@@ -720,6 +816,7 @@ pub fn run() {
             // moving, which is the right trade while the app is running and the
             // wrong one on the way out: whatever is still pending would die with
             // the process. So the last move is written here instead.
+            #[cfg(desktop)]
             if matches!(
                 event,
                 tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
@@ -743,7 +840,17 @@ pub fn run() {
                     restore_main_window(app_handle);
                 }
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(target_os = "ios")]
+            {
+                if matches!(
+                    event,
+                    tauri::RunEvent::Ready | tauri::RunEvent::Resumed
+                ) {
+                    configure_ios_webview_insets(app_handle);
+                    ios_push::install_ios_push_delegate(app_handle);
+                }
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
             {
                 let _ = (app_handle, event);
             }

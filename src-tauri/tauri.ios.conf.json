@@ -1,0 +1,35 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "com.vitta.pebble",
+  "build": {
+    "frontendDist": "../apps/mobile/dist",
+    "devUrl": "http://127.0.0.1:1422",
+    "beforeDevCommand": "pnpm --filter @pebble/mobile dev",
+    "beforeBuildCommand": "pnpm --filter @pebble/mobile build"
+  },
+  "bundle": {
+    "iOS": {
+      "developmentTeam": "AVFY626F96",
+      "minimumSystemVersion": "16.0"
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "mobile": [
+        {
+          "scheme": ["com.vitta.pebble", "mailto"],
+          "appLink": false
+        }
+      ]
+    }
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Pebble",
+        "visible": true
+      }
+    ]
+  }
+}

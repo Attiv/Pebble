@@ -140,24 +140,42 @@ fn register_as_mail_client() -> Result<(), String> {
 
 #[tauri::command]
 pub fn sync_titlebar_theme(window: tauri::WebviewWindow, theme: String) -> Result<(), String> {
-    use tauri::window::Color;
+    #[cfg(desktop)]
+    {
+        use tauri::window::Color;
 
-    let color = match theme.as_str() {
-        "dark" => Color(0x1e, 0x1e, 0x1e, 0xff),
-        _ => Color(0xf8, 0xf7, 0xf5, 0xff),
-    };
-    window
-        .set_background_color(Some(color))
-        .map_err(|e| format!("Failed to set background color: {e}"))
+        let color = match theme.as_str() {
+            "dark" => Color(0x1e, 0x1e, 0x1e, 0xff),
+            _ => Color(0xf8, 0xf7, 0xf5, 0xff),
+        };
+        window
+            .set_background_color(Some(color))
+            .map_err(|e| format!("Failed to set background color: {e}"))
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (window, theme);
+        Ok(())
+    }
 }
 
 #[tauri::command]
-pub fn open_external_url(url: String) -> Result<(), String> {
+pub fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
     // Only allow safe URL schemes to prevent command injection via opener::open / ShellExecuteW
     if !url.starts_with("https://") && !url.starts_with("http://") && !url.starts_with("mailto:") {
         return Err("Only https://, http://, and mailto: URLs are permitted".to_string());
     }
-    opener::open(&url).map_err(|e| format!("Failed to open URL: {e}"))
+    #[cfg(desktop)]
+    {
+        let _ = app;
+        opener::open(&url).map_err(|e| format!("Failed to open URL: {e}"))
+    }
+    #[cfg(not(desktop))]
+    {
+        use tauri::Emitter;
+        app.emit("app:open-external-url", &url)
+            .map_err(|e| format!("Failed to dispatch mobile external URL: {e}"))
+    }
 }
 
 #[tauri::command]

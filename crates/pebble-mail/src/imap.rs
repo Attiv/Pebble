@@ -12,6 +12,7 @@ use serde::de::Deserializer;
 use tokio::io::{self, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 use tokio_native_tls as async_native_tls;
 use tokio_rustls::client::TlsStream;
 use tracing::{debug, warn};
@@ -360,6 +361,7 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for PrefixedStream<T> {
 /// `match self.session { Tls(_) => ..., Plain(_) => ... }` duplication.
 enum InnerStream {
     Tls(Box<TlsStream<TcpStream>>),
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     NativeTls(Box<async_native_tls::TlsStream<TcpStream>>),
     Plain(TcpStream),
 }
@@ -368,6 +370,7 @@ impl std::fmt::Debug for InnerStream {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             InnerStream::Tls(_) => f.debug_struct("InnerStream::Tls").finish(),
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
             InnerStream::NativeTls(_) => f.debug_struct("InnerStream::NativeTls").finish(),
             InnerStream::Plain(_) => f.debug_struct("InnerStream::Plain").finish(),
         }
@@ -382,6 +385,7 @@ impl AsyncRead for InnerStream {
     ) -> Poll<io::Result<()>> {
         match self.get_mut() {
             InnerStream::Tls(s) => Pin::new(s.as_mut()).poll_read(cx, buf),
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
             InnerStream::NativeTls(s) => Pin::new(s.as_mut()).poll_read(cx, buf),
             InnerStream::Plain(s) => Pin::new(s).poll_read(cx, buf),
         }
@@ -396,6 +400,7 @@ impl AsyncWrite for InnerStream {
     ) -> Poll<io::Result<usize>> {
         match self.get_mut() {
             InnerStream::Tls(s) => Pin::new(s.as_mut()).poll_write(cx, buf),
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
             InnerStream::NativeTls(s) => Pin::new(s.as_mut()).poll_write(cx, buf),
             InnerStream::Plain(s) => Pin::new(s).poll_write(cx, buf),
         }
@@ -404,6 +409,7 @@ impl AsyncWrite for InnerStream {
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         match self.get_mut() {
             InnerStream::Tls(s) => Pin::new(s.as_mut()).poll_flush(cx),
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
             InnerStream::NativeTls(s) => Pin::new(s.as_mut()).poll_flush(cx),
             InnerStream::Plain(s) => Pin::new(s).poll_flush(cx),
         }
@@ -412,6 +418,7 @@ impl AsyncWrite for InnerStream {
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         match self.get_mut() {
             InnerStream::Tls(s) => Pin::new(s.as_mut()).poll_shutdown(cx),
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
             InnerStream::NativeTls(s) => Pin::new(s.as_mut()).poll_shutdown(cx),
             InnerStream::Plain(s) => Pin::new(s).poll_shutdown(cx),
         }
@@ -539,7 +546,7 @@ pub struct ImapProvider {
 
 /// Build a rustls TLS connector with bundled root certificates.
 fn build_tls_connector(accept_invalid_certs: bool) -> Result<tokio_rustls::TlsConnector> {
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut root_store = rustls::RootCertStore::empty();
     root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
@@ -580,6 +587,7 @@ async fn tls_connect(
 }
 
 /// Build a native-tls connector (delegates to OS TLS: SChannel/SecureTransport/OpenSSL).
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn build_native_tls_connector(
     accept_invalid_certs: bool,
 ) -> Result<async_native_tls::TlsConnector> {
@@ -597,6 +605,7 @@ fn build_native_tls_connector(
 
 /// Perform a TLS handshake using native-tls (OS TLS backend) on the given TCP stream.
 /// Used as fallback when rustls fails (e.g. servers that only offer DHE cipher suites).
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 async fn native_tls_connect(
     host: &str,
     tcp: TcpStream,
@@ -621,7 +630,7 @@ impl AcceptInvalidCertsVerifier {
     pub(crate) fn new(roots: rustls::RootCertStore) -> Self {
         Self {
             roots,
-            provider: Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
+            provider: Arc::new(rustls::crypto::ring::default_provider()),
         }
     }
 }
@@ -901,11 +910,18 @@ impl ImapProvider {
         let tcp = Self::negotiate_starttls(tcp).await?;
 
         // TLS upgrade
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         let inner = if use_native_tls {
             let tls = native_tls_connect(&self.config.host, tcp, self.config.accept_invalid_certs)
                 .await?;
             InnerStream::NativeTls(Box::new(tls))
         } else {
+            let tls = tls_connect(&self.config.host, tcp, self.config.accept_invalid_certs).await?;
+            InnerStream::Tls(Box::new(tls))
+        };
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let inner = {
+            let _ = use_native_tls;
             let tls = tls_connect(&self.config.host, tcp, self.config.accept_invalid_certs).await?;
             InnerStream::Tls(Box::new(tls))
         };
@@ -1012,23 +1028,30 @@ impl ImapProvider {
                 {
                     Ok(tls) => InnerStream::Tls(Box::new(tls)),
                     Err(rustls_err) => {
-                        debug!(
-                            "rustls handshake failed ({}), retrying with native-tls",
-                            rustls_err
-                        );
-                        let tcp = self.tcp_connect().await?;
-                        let tls = native_tls_connect(
-                            &self.config.host,
-                            tcp,
-                            self.config.accept_invalid_certs,
-                        )
+                        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+                        {
+                            debug!(
+                                "rustls handshake failed ({}), retrying with native-tls",
+                                rustls_err
+                            );
+                            let tcp = self.tcp_connect().await?;
+                            let tls = native_tls_connect(
+                                &self.config.host,
+                                tcp,
+                                self.config.accept_invalid_certs,
+                            )
                             .await
                             .map_err(|e| {
                                 PebbleError::Network(format!(
                                     "TLS failed with both backends — rustls: {rustls_err}, native-tls: {e}"
                                 ))
                             })?;
-                        InnerStream::NativeTls(Box::new(tls))
+                            InnerStream::NativeTls(Box::new(tls))
+                        }
+                        #[cfg(any(target_os = "ios", target_os = "android"))]
+                        {
+                            return Err(rustls_err);
+                        }
                     }
                 };
 
@@ -1049,18 +1072,25 @@ impl ImapProvider {
                 match self.connect_starttls(tcp, needs_id, false).await {
                     Ok(session) => session,
                     Err(rustls_err) => {
-                        debug!(
-                            "STARTTLS with rustls failed ({}), retrying with native-tls",
-                            rustls_err
-                        );
-                        let tcp = self.tcp_connect().await?;
-                        self.connect_starttls(tcp, needs_id, true)
-                            .await
-                            .map_err(|native_err| {
-                                PebbleError::Network(format!(
-                                    "STARTTLS failed with both TLS backends — rustls: {rustls_err}, native-tls: {native_err}"
-                                ))
-                            })?
+                        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+                        {
+                            debug!(
+                                "STARTTLS with rustls failed ({}), retrying with native-tls",
+                                rustls_err
+                            );
+                            let tcp = self.tcp_connect().await?;
+                            self.connect_starttls(tcp, needs_id, true)
+                                .await
+                                .map_err(|native_err| {
+                                    PebbleError::Network(format!(
+                                        "STARTTLS failed with both TLS backends — rustls: {rustls_err}, native-tls: {native_err}"
+                                    ))
+                                })?
+                        }
+                        #[cfg(any(target_os = "ios", target_os = "android"))]
+                        {
+                            return Err(rustls_err);
+                        }
                     }
                 }
             }
@@ -1137,6 +1167,7 @@ impl ImapProvider {
         };
 
         // Helper: reconnect TCP for TLS fallback (no report, just the socket)
+        #[allow(unused_variables)]
         let reconnect_tcp = |config: &ImapConfig| {
             let addr_clone = addr.clone();
             let proxy = config.proxy.clone();
@@ -1211,37 +1242,44 @@ impl ImapProvider {
                     Ok(Err(rustls_err)) => {
                         report
                             .push_str(&format!("TLS handshake (rustls): FAILED — {rustls_err}\n"));
-                        let tcp = reconnect_tcp(config).await?;
-                        let t_ntls = Instant::now();
-                        let mut tls = tokio::time::timeout(
-                            std::time::Duration::from_secs(10),
-                            native_tls_connect(&config.host, tcp, config.accept_invalid_certs),
-                        )
-                        .await
-                        .map_err(|_| {
-                            PebbleError::Network("native-tls handshake timed out (10s)".into())
-                        })??;
-                        report.push_str(&format!(
-                            "TLS handshake (native-tls fallback): OK ({:.0}ms)\n",
-                            t_ntls.elapsed().as_millis()
-                        ));
-                        let t2 = Instant::now();
-                        let mut buf = vec![0u8; 4096];
-                        let n = tokio::time::timeout(
-                            std::time::Duration::from_secs(10),
-                            tls.read(&mut buf),
-                        )
-                        .await
-                        .map_err(|_| {
-                            PebbleError::Network("Read IMAP greeting timed out (10s)".into())
-                        })?
-                        .map_err(|e| PebbleError::Network(format!("Read greeting: {e}")))?;
-                        let greeting = String::from_utf8_lossy(&buf[..n]);
-                        report.push_str(&format!(
-                            "IMAP greeting ({:.0}ms): {}\n",
-                            t2.elapsed().as_millis(),
-                            greeting.trim()
-                        ));
+                        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+                        {
+                            let tcp = reconnect_tcp(config).await?;
+                            let t_ntls = Instant::now();
+                            let mut tls = tokio::time::timeout(
+                                std::time::Duration::from_secs(10),
+                                native_tls_connect(&config.host, tcp, config.accept_invalid_certs),
+                            )
+                            .await
+                            .map_err(|_| {
+                                PebbleError::Network("native-tls handshake timed out (10s)".into())
+                            })??;
+                            report.push_str(&format!(
+                                "TLS handshake (native-tls fallback): OK ({:.0}ms)\n",
+                                t_ntls.elapsed().as_millis()
+                            ));
+                            let t2 = Instant::now();
+                            let mut buf = vec![0u8; 4096];
+                            let n = tokio::time::timeout(
+                                std::time::Duration::from_secs(10),
+                                tls.read(&mut buf),
+                            )
+                            .await
+                            .map_err(|_| {
+                                PebbleError::Network("Read IMAP greeting timed out (10s)".into())
+                            })?
+                            .map_err(|e| PebbleError::Network(format!("Read greeting: {e}")))?;
+                            let greeting = String::from_utf8_lossy(&buf[..n]);
+                            report.push_str(&format!(
+                                "IMAP greeting ({:.0}ms): {}\n",
+                                t2.elapsed().as_millis(),
+                                greeting.trim()
+                            ));
+                        }
+                        #[cfg(any(target_os = "ios", target_os = "android"))]
+                        {
+                            return Err(rustls_err);
+                        }
                     }
                     Err(_) => {
                         return Err(PebbleError::Network("TLS handshake timed out (10s)".into()));
@@ -1310,50 +1348,59 @@ impl ImapProvider {
                         report.push_str(&format!(
                             "TLS upgrade (STARTTLS, rustls): FAILED — {rustls_err}\n"
                         ));
-                        // Reconnect and redo STARTTLS with native-tls
-                        let tcp = reconnect_tcp(config).await?;
-                        let mut tcp = tcp;
-                        // Re-read greeting (discard)
-                        let mut discard = vec![0u8; 4096];
-                        let _ = tokio::time::timeout(
-                            std::time::Duration::from_secs(10),
-                            tcp.read(&mut discard),
-                        )
-                        .await
-                        .map_err(|_| PebbleError::Network("Read greeting timed out (10s)".into()))?
-                        .map_err(|e| PebbleError::Network(format!("Read greeting: {e}")))?;
-                        // Re-send STARTTLS
-                        tcp.write_all(b"A001 STARTTLS\r\n")
+                        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+                        {
+                            // Reconnect and redo STARTTLS with native-tls
+                            let tcp = reconnect_tcp(config).await?;
+                            let mut tcp = tcp;
+                            // Re-read greeting (discard)
+                            let mut discard = vec![0u8; 4096];
+                            let _ = tokio::time::timeout(
+                                std::time::Duration::from_secs(10),
+                                tcp.read(&mut discard),
+                            )
                             .await
-                            .map_err(|e| PebbleError::Network(format!("Send STARTTLS: {e}")))?;
-                        tcp.flush()
+                            .map_err(|_| {
+                                PebbleError::Network("Read greeting timed out (10s)".into())
+                            })?
+                            .map_err(|e| PebbleError::Network(format!("Read greeting: {e}")))?;
+                            // Re-send STARTTLS
+                            tcp.write_all(b"A001 STARTTLS\r\n")
+                                .await
+                                .map_err(|e| PebbleError::Network(format!("Send STARTTLS: {e}")))?;
+                            tcp.flush()
+                                .await
+                                .map_err(|e| PebbleError::Network(format!("Flush: {e}")))?;
+                            let mut resp2 = vec![0u8; 4096];
+                            let _ = tokio::time::timeout(
+                                std::time::Duration::from_secs(10),
+                                tcp.read(&mut resp2),
+                            )
                             .await
-                            .map_err(|e| PebbleError::Network(format!("Flush: {e}")))?;
-                        let mut resp2 = vec![0u8; 4096];
-                        let _ = tokio::time::timeout(
-                            std::time::Duration::from_secs(10),
-                            tcp.read(&mut resp2),
-                        )
-                        .await
-                        .map_err(|_| {
-                            PebbleError::Network("STARTTLS response timed out (10s)".into())
-                        })?
-                        .map_err(|e| {
-                            PebbleError::Network(format!("Read STARTTLS response: {e}"))
-                        })?;
-                        let t4 = Instant::now();
-                        tokio::time::timeout(
-                            std::time::Duration::from_secs(10),
-                            native_tls_connect(&config.host, tcp, config.accept_invalid_certs),
-                        )
-                        .await
-                        .map_err(|_| {
-                            PebbleError::Network("native-tls upgrade timed out (10s)".into())
-                        })??;
-                        report.push_str(&format!(
-                            "TLS upgrade (STARTTLS, native-tls fallback): OK ({:.0}ms)\n",
-                            t4.elapsed().as_millis()
-                        ));
+                            .map_err(|_| {
+                                PebbleError::Network("STARTTLS response timed out (10s)".into())
+                            })?
+                            .map_err(|e| {
+                                PebbleError::Network(format!("Read STARTTLS response: {e}"))
+                            })?;
+                            let t4 = Instant::now();
+                            tokio::time::timeout(
+                                std::time::Duration::from_secs(10),
+                                native_tls_connect(&config.host, tcp, config.accept_invalid_certs),
+                            )
+                            .await
+                            .map_err(|_| {
+                                PebbleError::Network("native-tls upgrade timed out (10s)".into())
+                            })??;
+                            report.push_str(&format!(
+                                "TLS upgrade (STARTTLS, native-tls fallback): OK ({:.0}ms)\n",
+                                t4.elapsed().as_millis()
+                            ));
+                        }
+                        #[cfg(any(target_os = "ios", target_os = "android"))]
+                        {
+                            return Err(rustls_err);
+                        }
                     }
                     Err(_) => {
                         return Err(PebbleError::Network("TLS upgrade timed out (10s)".into()));
@@ -2575,9 +2622,9 @@ pub fn folder_sort_order(role: &Option<FolderRole>) -> i32 {
 
 #[cfg(test)]
 mod tls_config_tests {
-    use super::{
-        build_native_tls_connector, build_tls_connector, imap_timeout_error, ImapConfig, SmtpConfig,
-    };
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    use super::build_native_tls_connector;
+    use super::{build_tls_connector, imap_timeout_error, ImapConfig, SmtpConfig};
 
     #[test]
     fn build_tls_connector_returns_result() {
@@ -2585,6 +2632,7 @@ mod tls_config_tests {
         assert!(build_tls_connector(true).is_ok());
     }
 
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     #[test]
     fn build_native_tls_connector_returns_result() {
         assert!(build_native_tls_connector(false).is_ok());

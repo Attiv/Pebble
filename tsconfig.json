@@ -18,7 +18,9 @@
     "noUncheckedSideEffectImports": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["src/*"],
+      "@pebble/shared": ["packages/shared/src/index.ts"],
+      "@pebble/shared/*": ["packages/shared/src/*"]
     }
   },
   "include": ["src"],

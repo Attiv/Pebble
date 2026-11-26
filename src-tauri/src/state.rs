@@ -24,6 +24,8 @@ pub struct AppState {
     pub oauth_account_locks: OAuthAccountLockRegistry,
     pub secure_user_data_locks: KeyedLockRegistry,
     pub sync_handles: Mutex<HashMap<String, SyncHandle>>,
+    /// Pending OAuth mobile deep-link callback channel (`csrf_state` -> callback URL).
+    pub pending_oauth_callbacks: Mutex<HashMap<String, tokio::sync::oneshot::Sender<String>>>,
     /// Kept alive so the snooze watcher's `stop_rx` remains open.
     #[allow(dead_code)]
     pub snooze_stop_tx: std::sync::mpsc::Sender<()>,
@@ -48,6 +50,7 @@ impl AppState {
             oauth_account_locks: Arc::new(Mutex::new(HashMap::new())),
             secure_user_data_locks: Arc::new(Mutex::new(HashMap::new())),
             sync_handles: Mutex::new(HashMap::new()),
+            pending_oauth_callbacks: Mutex::new(HashMap::new()),
             snooze_stop_tx,
             attachments_dir,
             notifications_enabled: Arc::new(AtomicBool::new(true)),

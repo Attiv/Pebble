@@ -29,6 +29,10 @@ pub struct OAuthConfig {
     /// older, narrower grant.
     pub auth_params: Vec<(String, String)>,
     pub redirect_port: u16,
+    /// Explicit redirect URI override used by mobile custom URL schemes
+    /// (e.g. `com.vitta.pebble://oauth/callback`). When `None`, falls back to
+    /// the desktop loopback URI `http://127.0.0.1:<redirect_port>/callback`.
+    pub redirect_uri_override: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -118,11 +122,16 @@ impl OAuthManager {
             .map_err(|e| OAuthError::Config(format!("Invalid auth URL: {}", e)))?;
         let token_url = TokenUrl::new(self.config.token_url.clone())
             .map_err(|e| OAuthError::Config(format!("Invalid token URL: {}", e)))?;
-        let redirect_url = RedirectUrl::new(format!(
-            "http://127.0.0.1:{}/callback",
-            self.config.redirect_port
-        ))
-        .map_err(|e| OAuthError::Config(format!("Invalid redirect URL: {}", e)))?;
+        let redirect_raw = self
+            .config
+            .redirect_uri_override
+            .as_deref()
+            .map(str::trim)
+            .filter(|uri| !uri.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| format!("http://127.0.0.1:{}/callback", self.config.redirect_port));
+        let redirect_url = RedirectUrl::new(redirect_raw)
+            .map_err(|e| OAuthError::Config(format!("Invalid redirect URL: {}", e)))?;
         Ok(ParsedUrls {
             auth_url,
             token_url,
@@ -294,7 +303,20 @@ mod tests {
             scopes: vec!["https://mail.google.com/".into()],
             auth_params: vec![("access_type".into(), "offline".into())],
             redirect_port: 8765,
+            redirect_uri_override: None,
         }
+    }
+
+    #[test]
+    fn parse_urls_honors_mobile_custom_scheme_override() {
+        let mut cfg = test_config();
+        cfg.redirect_uri_override = Some("com.vitta.pebble://oauth/callback".into());
+        let mgr = OAuthManager::new(cfg);
+        let parsed = mgr.parse_urls().unwrap();
+        assert_eq!(
+            parsed.redirect_url.as_str(),
+            "com.vitta.pebble://oauth/callback"
+        );
     }
 
     #[test]
@@ -438,6 +460,7 @@ mod tests {
             scopes: vec![],
             auth_params: vec![],
             redirect_port: 8765,
+            redirect_uri_override: None,
         });
         let token_pair = manager
             .complete_auth(

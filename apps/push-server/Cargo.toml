@@ -1,0 +1,28 @@
+[package]
+name = "pebble-push-server"
+version = "0.1.10"
+edition = "2021"
+description = "Zero-content-storage push notification relay for Pebble Mobile (Apple APNs + Android FCM)"
+
+[dependencies]
+pebble-core = { path = "../../crates/pebble-core" }
+pebble-crypto = { path = "../../crates/pebble-crypto" }
+pebble-mail = { path = "../../crates/pebble-mail" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+rusqlite = { workspace = true }
+reqwest = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "http1"] }
+http = "1"
+http-body-util = "0.1"
+bytes = "1"
+ring = "0.17.14"
+base64 = "0.22"
+sha2 = "0.10"
+hex = { workspace = true }
+rand = { workspace = true }
+uuid = { workspace = true }

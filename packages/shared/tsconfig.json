@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "baseUrl": "../..",
+    "paths": {
+      "@/*": ["src/*"],
+      "@pebble/shared": ["packages/shared/src/index.ts"],
+      "@pebble/shared/*": ["packages/shared/src/*"]
+    }
+  },
+  "include": ["src"]
+}

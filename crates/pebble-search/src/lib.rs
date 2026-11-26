@@ -105,8 +105,15 @@ pub struct TantivySearch {
     needs_reindex: bool,
 }
 
+pub const DEFAULT_WRITER_HEAP_BYTES: usize = 50_000_000;
+pub const MOBILE_WRITER_HEAP_BYTES: usize = 15_000_000;
+
 impl TantivySearch {
     pub fn open(index_path: &Path) -> Result<Self> {
+        Self::open_with_heap_size(index_path, DEFAULT_WRITER_HEAP_BYTES)
+    }
+
+    pub fn open_with_heap_size(index_path: &Path, writer_heap_bytes: usize) -> Result<Self> {
         let ss = build_schema();
 
         let create_fresh = |path: &Path, schema: &Schema| -> Result<Index> {
@@ -145,7 +152,7 @@ impl TantivySearch {
         };
 
         let writer = index
-            .writer(50_000_000)
+            .writer(writer_heap_bytes)
             .map_err(|e| PebbleError::Internal(format!("Failed to create writer: {e}")))?;
 
         let reader = index

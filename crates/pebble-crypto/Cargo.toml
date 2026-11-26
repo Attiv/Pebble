@@ -8,8 +8,10 @@ pebble-core = { path = "../pebble-core" }
 aes-gcm = { workspace = true }
 rand = { workspace = true }
 hex = { workspace = true }
-keyring = { workspace = true }
 tracing = { workspace = true }
 ring = "0.17.14"
 serde = { workspace = true }
 zeroize = { version = "1", features = ["zeroize_derive"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+keyring = { workspace = true }

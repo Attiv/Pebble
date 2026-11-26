@@ -1,0 +1,14 @@
+{
+  "name": "@pebble/shared",
+  "private": true,
+  "version": "0.1.10",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./api": "./src/api.ts",
+    "./stores": "./src/stores.ts",
+    "./hooks": "./src/hooks.ts",
+    "./lib": "./src/lib.ts",
+    "./components": "./src/components.ts"
+  }
+}

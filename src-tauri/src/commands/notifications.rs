@@ -42,11 +42,31 @@ fn notification_platform() -> &'static str {
     {
         "macos"
     }
-    #[cfg(all(not(windows), not(target_os = "macos"), target_os = "linux"))]
+    #[cfg(target_os = "ios")]
+    {
+        "ios"
+    }
+    #[cfg(target_os = "android")]
+    {
+        "android"
+    }
+    #[cfg(all(
+        not(windows),
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android"),
+        target_os = "linux"
+    ))]
     {
         "linux"
     }
-    #[cfg(all(not(windows), not(target_os = "macos"), not(target_os = "linux")))]
+    #[cfg(all(
+        not(windows),
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android"),
+        not(target_os = "linux")
+    ))]
     {
         "desktop"
     }
@@ -194,13 +214,21 @@ pub fn tray_attention_icon(base: &Image<'_>) -> Image<'static> {
 }
 
 fn should_mark_attention<R: Runtime>(app: &AppHandle<R>) -> bool {
-    app.get_webview_window("main")
-        .map(|window| {
-            let visible = window.is_visible().unwrap_or(false);
-            let focused = window.is_focused().unwrap_or(false);
-            !(visible && focused)
-        })
-        .unwrap_or(true)
+    #[cfg(desktop)]
+    {
+        app.get_webview_window("main")
+            .map(|window| {
+                let visible = window.is_visible().unwrap_or(false);
+                let focused = window.is_focused().unwrap_or(false);
+                !(visible && focused)
+            })
+            .unwrap_or(true)
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        false
+    }
 }
 
 pub fn mark_attention_indicator<R: Runtime>(app: &AppHandle<R>) {
@@ -223,6 +251,7 @@ fn set_attention_indicator<R: Runtime>(app: &AppHandle<R>, active: bool) {
         }
     }
 
+    #[cfg(desktop)]
     if let Some(tray) = app.tray_by_id("main") {
         if let Some(default_icon) = app.default_window_icon() {
             let icon = if active {

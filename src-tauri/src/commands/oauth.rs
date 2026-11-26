@@ -259,6 +259,80 @@ fn oauth_proxy_from_parts(
     proxy_config_from_parts(proxy_host, proxy_port, "OAuth proxy")
 }
 
+fn mobile_oauth_redirect_uri(env_key: &str) -> Option<String> {
+    #[cfg(mobile)]
+    {
+        if let Ok(value) = std::env::var(env_key) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        Some("com.vitta.pebble://oauth/callback".to_string())
+    }
+    #[cfg(not(mobile))]
+    {
+        let _ = env_key;
+        None
+    }
+}
+
+/// Parse `code` and `state` query parameters from a mobile OAuth redirect URL.
+pub(crate) fn parse_oauth_callback_url(
+    callback_url: &str,
+) -> Result<(String, String), PebbleError> {
+    let parsed = reqwest::Url::parse(callback_url)
+        .map_err(|e| PebbleError::OAuth(format!("Invalid OAuth callback URL: {e}")))?;
+    let mut code = None;
+    let mut state = None;
+    let mut error = None;
+    for (k, v) in parsed.query_pairs() {
+        match k.as_ref() {
+            "code" => code = Some(v.into_owned()),
+            "state" => state = Some(v.into_owned()),
+            "error" => error = Some(v.into_owned()),
+            _ => {}
+        }
+    }
+    if let Some(err) = error {
+        return Err(PebbleError::OAuth(format!(
+            "OAuth provider denied authorization: {err}"
+        )));
+    }
+    match (code, state) {
+        (Some(c), Some(s)) if !c.is_empty() && !s.is_empty() => Ok((c, s)),
+        _ => Err(PebbleError::OAuth(
+            "OAuth callback URL is missing code or state".into(),
+        )),
+    }
+}
+
+pub(crate) async fn resolve_mobile_oauth_callback(
+    state: &AppState,
+    callback_url: &str,
+) -> Result<bool, PebbleError> {
+    let (_, csrf_state) = parse_oauth_callback_url(callback_url)?;
+    let tx = state
+        .pending_oauth_callbacks
+        .lock()
+        .await
+        .remove(&csrf_state);
+    if let Some(tx) = tx {
+        let _ = tx.send(callback_url.to_string());
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+pub async fn submit_mobile_oauth_callback(
+    state: State<'_, AppState>,
+    callback_url: String,
+) -> std::result::Result<bool, PebbleError> {
+    resolve_mobile_oauth_callback(&state, &callback_url).await
+}
+
 /// OAuth config for Gmail (Google).
 pub(crate) fn gmail_oauth_config() -> OAuthConfig {
     OAuthConfig {
@@ -289,6 +363,7 @@ pub(crate) fn gmail_oauth_config() -> OAuthConfig {
             ("prompt".to_string(), "consent".to_string()),
         ],
         redirect_port: 0,
+        redirect_uri_override: mobile_oauth_redirect_uri("GOOGLE_MOBILE_REDIRECT_URI"),
     }
 }
 
@@ -316,6 +391,7 @@ pub(crate) fn outlook_oauth_config() -> OAuthConfig {
         // above, so no extra authorization parameters are needed here.
         auth_params: vec![],
         redirect_port: 0,
+        redirect_uri_override: mobile_oauth_redirect_uri("MICROSOFT_MOBILE_REDIRECT_URI"),
     }
 }
 
@@ -807,7 +883,9 @@ pub(crate) async fn ensure_account_oauth_auth(
 /// authorization code for tokens, encrypts and stores the tokens, and creates
 /// the account record.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn complete_oauth_flow(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     provider: String,
     email: String,
@@ -816,6 +894,7 @@ pub async fn complete_oauth_flow(
     proxy_host: Option<String>,
     proxy_port: Option<u16>,
 ) -> std::result::Result<Account, PebbleError> {
+    #[allow(unused_mut)]
     let mut config = config_for_provider(&provider)?;
     let account_proxy = oauth_proxy_from_parts(proxy_host, proxy_port)?;
     let effective_proxy = resolve_effective_proxy(
@@ -826,38 +905,85 @@ pub async fn complete_oauth_flow(
         proxy: effective_proxy,
     };
 
-    // Bind the redirect listener first so the OS assigns an available port.
-    // The actual port is then used in the redirect URI sent to the provider.
-    let bound = pebble_oauth::redirect::bind_redirect_listener(config.redirect_port)
-        .await
-        .map_err(|e| PebbleError::OAuth(format!("Failed to bind redirect listener: {e}")))?;
-    config.redirect_port = bound.port;
+    #[cfg(desktop)]
+    let (manager, pkce_state, auth_code) = {
+        let _ = app;
+        // Bind the redirect listener first so the OS assigns an available port.
+        // The actual port is then used in the redirect URI sent to the provider.
+        let bound = pebble_oauth::redirect::bind_redirect_listener(config.redirect_port)
+            .await
+            .map_err(|e| PebbleError::OAuth(format!("Failed to bind redirect listener: {e}")))?;
+        config.redirect_port = bound.port;
 
-    let manager = OAuthManager::new_with_network(config, network.clone());
+        let manager = OAuthManager::new_with_network(config, network.clone());
 
-    // Start auth flow (generates PKCE challenge)
-    let (auth_url, pkce_state) = manager
-        .start_auth()
-        .await
-        .map_err(|e| PebbleError::OAuth(format!("Failed to start OAuth flow: {e}")))?;
+        // Start auth flow (generates PKCE challenge)
+        let (auth_url, pkce_state) = manager
+            .start_auth()
+            .await
+            .map_err(|e| PebbleError::OAuth(format!("Failed to start OAuth flow: {e}")))?;
 
-    // Open the authorization URL in the system browser
-    opener::open(&auth_url)
-        .map_err(|e| PebbleError::OAuth(format!("Failed to open browser: {e}")))?;
+        // Open the authorization URL in the system browser
+        opener::open(&auth_url)
+            .map_err(|e| PebbleError::OAuth(format!("Failed to open browser: {e}")))?;
 
-    // Wait for the redirect callback with a 5-minute timeout
-    let redirect = bound
-        .wait()
-        .await
-        .map_err(|e| PebbleError::OAuth(format!("OAuth redirect failed: {e}")))?;
+        // Wait for the redirect callback with a 5-minute timeout
+        let redirect = bound
+            .wait()
+            .await
+            .map_err(|e| PebbleError::OAuth(format!("OAuth redirect failed: {e}")))?;
 
-    if !constant_time_eq(&redirect.state, pkce_state.csrf_token.secret()) {
-        return Err(PebbleError::OAuth("OAuth state mismatch".to_string()));
-    }
+        if !constant_time_eq(&redirect.state, pkce_state.csrf_token.secret()) {
+            return Err(PebbleError::OAuth("OAuth state mismatch".to_string()));
+        }
+        (manager, pkce_state, redirect.code)
+    };
+
+    #[cfg(not(desktop))]
+    let (manager, pkce_state, auth_code) = {
+        use tauri::Emitter;
+        let redirect_uri = config.redirect_uri_override.clone().unwrap_or_default();
+        let manager = OAuthManager::new_with_network(config, network.clone());
+        let (auth_url, pkce_state) = manager
+            .start_auth()
+            .await
+            .map_err(|e| PebbleError::OAuth(format!("Failed to start OAuth flow: {e}")))?;
+        let csrf = pkce_state.csrf_token.secret().to_string();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        state
+            .pending_oauth_callbacks
+            .lock()
+            .await
+            .insert(csrf.clone(), tx);
+        let _ = app.emit(
+            "oauth:open-url",
+            serde_json::json!({
+                "auth_url": auth_url,
+                "redirect_uri": redirect_uri,
+                "provider": provider,
+            }),
+        );
+        let callback_url = match tokio::time::timeout(std::time::Duration::from_secs(300), rx).await
+        {
+            Ok(Ok(url)) => url,
+            Ok(Err(_)) => {
+                return Err(PebbleError::OAuth("OAuth flow cancelled".to_string()));
+            }
+            Err(_) => {
+                state.pending_oauth_callbacks.lock().await.remove(&csrf);
+                return Err(PebbleError::OAuth("OAuth callback timed out".to_string()));
+            }
+        };
+        let (code, returned_state) = parse_oauth_callback_url(&callback_url)?;
+        if !constant_time_eq(&returned_state, pkce_state.csrf_token.secret()) {
+            return Err(PebbleError::OAuth("OAuth state mismatch".to_string()));
+        }
+        (manager, pkce_state, code)
+    };
 
     // Exchange code for tokens
     let token_pair = manager
-        .complete_auth(&redirect.code, pkce_state)
+        .complete_auth(&auth_code, pkce_state)
         .await
         .map_err(|e| PebbleError::OAuth(token_exchange_error_message(&provider, &e)))?;
 

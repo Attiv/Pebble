@@ -133,8 +133,14 @@ fn apply_badge<R: Runtime>(app: &AppHandle<R>, count: u32) {
     #[cfg(target_os = "macos")]
     let result = window.set_badge_label(badge_label(count));
 
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(all(desktop, not(any(target_os = "macos", target_os = "windows"))))]
     let result = window.set_badge_count((count > 0).then(|| i64::from(count)));
+
+    #[cfg(mobile)]
+    let result: tauri::Result<()> = {
+        let _ = window;
+        Ok(())
+    };
 
     // Windows has no numeric badge API, so the counter is painted into a
     // taskbar overlay icon instead.

@@ -478,6 +478,20 @@ export interface VcardImportResult {
   errors: string[];
 }
 
+/** @rust src-tauri/src/commands/push.rs → get_mobile_push_permission / request_mobile_push_permission */
+export type MobilePushPermissionState = "granted" | "denied" | "prompt";
+
+/** @rust src-tauri/src/commands/push.rs → PushConfigView */
+export interface PushConfigView {
+  enabled: boolean;
+  server_url: string;
+  device_id: string;
+  platform: "ios" | "android" | null;
+  registered: boolean;
+  has_push_token: boolean;
+  last_synced_at: number | null;
+}
+
 /** @rust pebble-core/src/types.rs → KnownContact */
 export interface KnownContact {
   name: string | null;

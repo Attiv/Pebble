@@ -14,6 +14,13 @@ docs/
 *.pem
 *.key
 *.p12
+*.p8
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+*-firebase-adminsdk-*.json
+apps/push-server/secrets/
 
 # Tauri generated
 src-tauri/gen/
@@ -41,7 +48,6 @@ pnpm-debug.log
 
 # Claude Code
 .claude/
-pnpm-workspace.yaml
 
 # Agent workspace (local notes and investigation output)
 .workbuddy/
