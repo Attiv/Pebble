@@ -117,7 +117,7 @@ impl RealtimePollPolicy {
         Self {
             foreground_recent_secs,
             foreground_idle_secs,
-            background_secs: defaults.background_secs.max(foreground_idle_secs),
+            background_secs: foreground_recent_secs,
             max_backoff_secs: defaults.max_backoff_secs,
         }
     }
@@ -237,6 +237,27 @@ mod tests {
             }),
             std::time::Duration::from_secs(60)
         );
+    }
+
+    #[test]
+    fn configured_background_interval_survives_window_blur() {
+        for interval in [3, 15, 60] {
+            let policy = RealtimePollPolicy::from_foreground_interval_secs(interval);
+            let now = Instant::now();
+            let mut runtime = RealtimeRuntimeState::new(Duration::from_secs(60), now);
+            runtime.record_trigger(SyncTrigger::WindowBlur, now);
+
+            assert_eq!(
+                policy.next_delay(runtime.context(0, now + Duration::from_secs(600))),
+                Duration::from_secs(interval),
+                "background sync must honor the selected {interval}s interval",
+            );
+            assert_eq!(
+                policy.next_delay(runtime.context(10, now)),
+                Duration::from_secs(300),
+                "background sync must still back off after repeated failures",
+            );
+        }
     }
 
     #[test]

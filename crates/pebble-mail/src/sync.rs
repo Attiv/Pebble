@@ -1909,6 +1909,8 @@ impl SyncWorker {
                         Ok(()) => {
                             connected = true;
                             backoff.record_success();
+                            // Catch up on mail delivered before IDLE subscribed or while disconnected.
+                            let _ = trigger_tx.send(ImapWorkerTrigger::ProviderPush);
                         }
                         Err(e) => {
                             warn!(
@@ -2094,9 +2096,7 @@ impl SyncWorker {
         drop(idle_trigger_tx);
         let mut idle_watcher_active = idle_watcher.is_some();
         let mut polling_baseline_trusted = false;
-        if !idle_watcher_active
-            && can_seed_imap_polling_baseline_after_startup(initial_sync_succeeded)
-        {
+        if can_seed_imap_polling_baseline_after_startup(initial_sync_succeeded) {
             polling_baseline_trusted = self.refresh_inbox_local_uid_baseline(&mut last_exists);
         }
 
@@ -2105,7 +2105,8 @@ impl SyncWorker {
                 poll_policy.next_delay(runtime.context(backoff.failure_count(), Instant::now()));
 
             tokio::select! {
-                _ = tokio::time::sleep(next_poll_delay), if !idle_watcher_active => {
+                // IDLE can silently miss pushes or spend time reconnecting; keep polling as a safety net.
+                _ = tokio::time::sleep(next_poll_delay) => {
                     if backoff.is_circuit_open() {
                         warn!(
                             "Circuit open for account {} ({} consecutive failures); attempting half-open poll after scheduled delay",
@@ -2862,7 +2863,7 @@ mod tests {
                 recent_activity: false,
                 consecutive_failures: 0,
             }),
-            std::time::Duration::from_secs(120)
+            std::time::Duration::from_secs(60)
         );
     }
 
