@@ -1,4 +1,4 @@
-use crate::db::{PushDb, PushPlatform};
+use crate::db::{valid_watch_inventory_id, PushDb, PushPlatform, WATCH_INVENTORY_PAGE_SIZE};
 use crate::dispatch::{PushDispatcher, WakeupSignal};
 use crate::watchers::WatcherSupervisor;
 use base64::engine::general_purpose::STANDARD;
@@ -206,6 +206,7 @@ pub async fn handle_request(state: Arc<ServerState>, req: Request<Bytes>) -> Res
             )
         }
         (Method::POST, "/v1/devices/register") => handle_register_device(&state, &req),
+        (Method::GET, "/v1/watches") => handle_watch_inventory(&state, &req),
         (Method::DELETE, "/v1/devices/me") => handle_delete_device(&state, &req).await,
         (Method::PUT, p) if p.starts_with("/v1/watches/") => {
             let account_id = &p["/v1/watches/".len()..];
@@ -334,6 +335,44 @@ async fn handle_upsert_watch(
         state.supervisor.restart_watch(&device_id, account_id).await;
     }
     json_response(StatusCode::OK, serde_json::json!({ "ok": true }))
+}
+
+fn handle_watch_inventory(state: &ServerState, req: &Request<Bytes>) -> Response<Full<Bytes>> {
+    let device_id = match authenticate_request(state, req) {
+        Ok(id) => id,
+        Err(response) => return *response,
+    };
+    let after = query_param(req.uri(), "after");
+    if after
+        .as_deref()
+        .is_some_and(|id| !valid_watch_inventory_id(id))
+    {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            serde_json::json!({"error": "Invalid inventory cursor"}),
+        );
+    }
+    match state
+        .db
+        .list_watch_account_ids(&device_id, after.as_deref())
+    {
+        Ok(mut ids) => {
+            let has_more = ids.len() > WATCH_INVENTORY_PAGE_SIZE;
+            ids.truncate(WATCH_INVENTORY_PAGE_SIZE);
+            let next_after = if has_more { ids.last().cloned() } else { None };
+            json_response(
+                StatusCode::OK,
+                serde_json::json!({
+                    "account_ids": ids,
+                    "next_after": next_after,
+                }),
+            )
+        }
+        Err(_) => json_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            serde_json::json!({"error": "Watch inventory is unavailable"}),
+        ),
+    }
 }
 
 async fn handle_delete_watch(
@@ -553,6 +592,157 @@ mod tests {
             builder = builder.header(header::AUTHORIZATION, format!("Bearer {b}"));
         }
         builder.body(Bytes::from(body.to_string())).unwrap()
+    }
+
+    fn inventory_device(state: &ServerState, id: &str) -> String {
+        state
+            .db
+            .register_device(
+                id,
+                PushPlatform::Ios,
+                "PRIVATE_NATIVE_TOKEN",
+                "com.vitta.pebble",
+                None,
+            )
+            .unwrap()
+    }
+
+    fn inventory_watch(state: &ServerState, device: &str, account: &str) {
+        state
+            .db
+            .upsert_watch(
+                device,
+                account,
+                "gmail",
+                "PRIVATE_EMAIL@example.invalid",
+                Some("PRIVATE_CURSOR"),
+                Some(&serde_json::json!({"password": "PRIVATE_PASSWORD"})),
+            )
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn watch_inventory_is_device_scoped_paginated_and_contains_only_ids() {
+        let state = test_state();
+        let secret = inventory_device(&state, "device-a");
+        inventory_device(&state, "device-b");
+        for n in 0..66 {
+            inventory_watch(&state, "device-a", &format!("account-{n:03}"));
+        }
+        inventory_watch(&state, "device-b", "other-account");
+        let bearer = format!("device-a:{secret}");
+        let response = handle_request(
+            state.clone(),
+            json_req(
+                Method::GET,
+                "/v1/watches?device_id=device-b",
+                Some(&bearer),
+                serde_json::json!({}),
+            ),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(!text.contains("PRIVATE_") && !text.contains("other-account"));
+        let page: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(page.as_object().unwrap().len(), 2);
+        assert_eq!(page["account_ids"].as_array().unwrap().len(), 64);
+        assert_eq!(page["next_after"], "account-063");
+        let response = handle_request(
+            state.clone(),
+            json_req(
+                Method::GET,
+                "/v1/watches?after=account-063",
+                Some(&bearer),
+                serde_json::json!({}),
+            ),
+        )
+        .await;
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let page: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            page["account_ids"],
+            serde_json::json!(["account-064", "account-065"])
+        );
+        assert!(page["next_after"].is_null());
+        let response = handle_request(
+            state,
+            json_req(
+                Method::GET,
+                "/v1/watches?after=zzzz",
+                Some(&bearer),
+                serde_json::json!({}),
+            ),
+        )
+        .await;
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let page: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(page["account_ids"], serde_json::json!([]));
+        assert!(page["next_after"].is_null());
+    }
+
+    #[tokio::test]
+    async fn watch_inventory_requires_current_device_authentication() {
+        let state = test_state();
+        inventory_device(&state, "device");
+        inventory_watch(&state, "device", "account");
+        for bearer in [None, Some("device:wrong-secret")] {
+            let response = handle_request(
+                state.clone(),
+                json_req(Method::GET, "/v1/watches", bearer, serde_json::json!({})),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+    }
+
+    #[tokio::test]
+    async fn watch_inventory_rejects_unsafe_or_oversized_cursors() {
+        let state = test_state();
+        let secret = inventory_device(&state, "device");
+        let bearer = format!("device:{secret}");
+        for cursor in [
+            "..".to_owned(),
+            "%2F".to_owned(),
+            "%00".to_owned(),
+            "a".repeat(513),
+        ] {
+            let response = handle_request(
+                state.clone(),
+                json_req(
+                    Method::GET,
+                    &format!("/v1/watches?after={cursor}"),
+                    Some(&bearer),
+                    serde_json::json!({}),
+                ),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_stored_inventory_is_not_returned_as_a_partial_valid_page() {
+        let state = test_state();
+        let secret = inventory_device(&state, "device");
+        inventory_watch(&state, "device", "account");
+        inventory_watch(&state, "device", "unsafe%2Fid");
+        let response = handle_request(
+            state,
+            json_req(
+                Method::GET,
+                "/v1/watches",
+                Some(&format!("device:{secret}")),
+                serde_json::json!({}),
+            ),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert!(!String::from_utf8(bytes.to_vec())
+            .unwrap()
+            .contains("unsafe%2Fid"));
     }
 
     #[tokio::test]

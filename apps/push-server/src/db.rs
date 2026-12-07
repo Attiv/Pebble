@@ -7,6 +7,16 @@ use std::path::Path;
 use std::sync::Mutex;
 
 const WATCH_SECRET_PURPOSE: &str = "push_watches.secret";
+pub(crate) const WATCH_INVENTORY_PAGE_SIZE: usize = 64;
+
+pub(crate) fn valid_watch_inventory_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 512
+        && !matches!(id, "." | "..")
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PushPlatform {
@@ -262,6 +272,38 @@ impl PushDb {
         )
         .map_err(|e| format!("DB upsert watch error: {e}"))?;
         Ok(())
+    }
+
+    pub fn list_watch_account_ids(
+        &self,
+        device_id: &str,
+        after: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| "DB lock poisoned".to_string())?;
+        let mut statement = conn
+            .prepare(
+                "SELECT account_id FROM watches WHERE device_id = ?1
+             AND (?2 IS NULL OR account_id > ?2) ORDER BY account_id LIMIT ?3",
+            )
+            .map_err(|_| "Watch inventory is unavailable".to_string())?;
+        let rows = statement
+            .query_map(
+                params![device_id, after, (WATCH_INVENTORY_PAGE_SIZE + 1) as i64],
+                |row| row.get::<_, String>(0),
+            )
+            .map_err(|_| "Watch inventory is unavailable".to_string())?;
+        let mut ids = Vec::new();
+        for row in rows {
+            let id = row.map_err(|_| "Watch inventory is unavailable".to_string())?;
+            if !valid_watch_inventory_id(&id) {
+                return Err("Watch inventory is unavailable".into());
+            }
+            ids.push(id);
+        }
+        Ok(ids)
     }
 
     pub fn delete_watch(&self, device_id: &str, account_id: &str) -> Result<bool, String> {
