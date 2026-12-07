@@ -1,0 +1,2 @@
+-keep class com.vitta.pebble.PebbleFirebaseMessagingService { *; }
+-keep class com.vitta.pebble.PebblePushBridge { *; }
