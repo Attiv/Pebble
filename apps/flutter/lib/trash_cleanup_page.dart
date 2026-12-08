@@ -2,6 +2,8 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
 import 'mail_actions.dart';
+import 'pebble_form.dart';
+import 'pebble_tokens.dart';
 import 'rust_api.dart';
 
 class TrashCleanupPage extends StatefulWidget {
@@ -192,91 +194,77 @@ class _TrashCleanupPageState extends State<TrashCleanupPage> {
       final current = valid && _current;
       final preview = _preview;
       final result = _result;
-      final ink = CupertinoColors.label.resolveFrom(context);
       return PopScope(
         canPop: !_busy && !_confirming,
         child: CupertinoPageScaffold(
           navigationBar: CupertinoNavigationBar(
             middle: Text(_zh ? '清空$_folderZh' : 'Empty $_folderEn'),
           ),
-          child: SafeArea(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 600),
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (!current)
-                        Text(
-                          _zh ? '原账户或编辑会话已不可用，请返回后重新打开。' : 'The original account or editing session is unavailable. Go back and reopen.',
-                        )
-                      else ...[
-                        Text(
-                          widget.account.email,
-                          textDirection: TextDirection.ltr,
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          _zh
-                              ? '永久删除此账户$_folderZh中的已确认邮件。服务器失败的操作会保留邮件并排队重试，状态会分别显示。'
-                              : 'Permanently delete the confirmed messages in this account’s $_folderEn. Server failures retain the messages and queue retries; each outcome is reported separately.',
-                        ),
-                        if (_busy)
-                          const Padding(
-                            padding: EdgeInsets.all(20),
-                            child: Center(child: CupertinoActivityIndicator()),
-                          ),
-                        if (preview != null) ...[
-                          const SizedBox(height: 20),
-                          Text(
-                            _zh
-                                ? '本次快照：${preview.messageCount} 封邮件。'
-                                : 'Current snapshot: ${preview.messageCount} messages.',
-                          ),
-                          CupertinoButton(
-                            key: const ValueKey('confirm-empty-trash'),
-                            foregroundColor: CupertinoColors.destructiveRed
-                                .resolveFrom(context),
-                            onPressed: _busy || preview.messageCount == 0
-                                ? null
-                                : _empty,
-                            child: Text(
-                              _zh
-                                  ? '清空已确认的$_folderZh邮件…'
-                                  : 'Empty the confirmed $_folderEn messages…',
-                            ),
-                          ),
-                        ],
-                        if (result != null)
-                          Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              _zh
-                                  ? '已删除 ${result.deleted}；待重试 ${result.queued}；未完成 ${result.failed}；范围变化已跳过 ${result.skipped}。'
-                                  : 'Deleted ${result.deleted}; queued ${result.queued}; failed ${result.failed}; skipped changed targets ${result.skipped}.',
-                            ),
-                          ),
-                        if (_error != null)
-                          Semantics(liveRegion: true, child: Text(_error!)),
-                        const SizedBox(height: 16),
-                        CupertinoButton(
-                          key: const ValueKey('reload-trash-snapshot'),
-                          foregroundColor: ink,
-                          onPressed: _busy || _confirming ? null : _prepare,
-                          child: Text(
-                            _zh
-                                ? '刷新$_folderZh快照'
-                                : 'Reload $_folderEn snapshot',
-                          ),
-                        ),
-                      ],
-                    ],
+          child: PebbleFormBody(
+            maxWidth: 600,
+            children: [
+              if (!current)
+                PebbleFormStatus(
+                  _zh
+                      ? '原账户或编辑会话已不可用，请返回后重新打开。'
+                      : 'The original account or editing session is unavailable. Go back and reopen.',
+                  error: true,
+                )
+              else ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 8, 6, 0),
+                  child: Text(
+                    widget.account.email,
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: PebbleColors.text.resolveFrom(context),
+                    ),
                   ),
                 ),
-              ),
-            ),
+                PebbleFormGroup(
+                  footnote: _zh
+                      ? '永久删除此账户$_folderZh中的已确认邮件。服务器失败的操作会保留邮件并排队重试，状态会分别显示。'
+                      : 'Permanently delete the confirmed messages in this account’s $_folderEn. Server failures retain the messages and queue retries; each outcome is reported separately.',
+                  children: [
+                    if (preview != null)
+                      PebbleFormActionRow(
+                        actionKey: const ValueKey('reload-trash-snapshot'),
+                        label: _zh ? '刷新$_folderZh快照' : 'Reload $_folderEn snapshot',
+                        value: _zh
+                            ? '${preview.messageCount} 封'
+                            : '${preview.messageCount}',
+                        icon: CupertinoIcons.arrow_clockwise,
+                        onPressed: _busy || _confirming ? null : _prepare,
+                      ),
+                    if (_busy)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 14),
+                        child: Center(child: CupertinoActivityIndicator()),
+                      ),
+                  ],
+                ),
+                if (result != null)
+                  PebbleFormStatus(
+                    _zh
+                        ? '已删除 ${result.deleted}；待重试 ${result.queued}；未完成 ${result.failed}；范围变化已跳过 ${result.skipped}。'
+                        : 'Deleted ${result.deleted}; queued ${result.queued}; failed ${result.failed}; skipped changed targets ${result.skipped}.',
+                  ),
+                if (_error != null) PebbleFormStatus(_error!, error: true),
+                if (preview != null) ...[
+                  const SizedBox(height: 20),
+                  PebbleFormButton(
+                    buttonKey: const ValueKey('confirm-empty-trash'),
+                    label: _zh
+                        ? '清空已确认的$_folderZh邮件…'
+                        : 'Empty the confirmed $_folderEn messages…',
+                    destructive: true,
+                    onPressed: _busy || preview.messageCount == 0 ? null : _empty,
+                  ),
+                ],
+              ],
+            ],
           ),
         ),
       );

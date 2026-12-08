@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
 import 'account_colors.dart';
+import 'pebble_form.dart';
 
 class AccountColorEditor extends StatefulWidget {
   const AccountColorEditor({
@@ -132,15 +133,9 @@ class _AccountColorEditorState extends State<AccountColorEditor> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Semantics(
-                          header: true,
-                          child: Text(
-                            zh ? '账户颜色' : 'Account color',
-                            style: CupertinoTheme.of(context)
-                                .textTheme
-                                .navTitleTextStyle,
-                          ),
-                        ),
+                        PebbleFormTitle(
+  zh ? '账户颜色' : 'Account color',
+),
                         const SizedBox(height: 16),
                         Text(widget.email, textDirection: TextDirection.ltr),
                         const SizedBox(height: 16),
@@ -151,22 +146,16 @@ class _AccountColorEditorState extends State<AccountColorEditor> {
                           Text(
                             zh ? '原账户已不可用，请关闭后重新打开。' : 'The original account is unavailable. Close and reopen this page.',
                           ),
-                        const SizedBox(height: 16),
-                        Semantics(
-                          label: zh ? '账户颜色十六进制值' : 'Account color hex',
-                          child: CupertinoTextField(
-                            key: const ValueKey('account-color-hex'),
-                            controller: _hex,
-                            enabled: _current && !_saving,
-                            maxLength: 7,
-                            autocorrect: false,
-                            enableSuggestions: false,
-                            textDirection: TextDirection.ltr,
-                            placeholder: '#22c55e',
-                            padding: const EdgeInsets.all(12),
-                            onChanged: (_) => setState(_resetFeedback),
-                          ),
-                        ),
+                        PebbleFormField(
+  fieldKey: const ValueKey('account-color-hex'),
+  controller: _hex,
+  label: zh ? '账户颜色十六进制值' : 'Account color hex',
+  placeholder: '#22c55e',
+  enabled: _current && !_saving,
+  maxLength: 7,
+  textDirection: TextDirection.ltr,
+  onChanged: (_) => setState(_resetFeedback),
+),
                         const SizedBox(height: 16),
                         Wrap(
                           spacing: 8,

@@ -112,6 +112,12 @@ This fork shares `v0.1.5` with upstream and has diverged since. Everything below
 - Window position and size are remembered, and discarded when no attached display still contains them.
 - Own resize grips on macOS 26, and an unread badge on the app icon — Dock, launcher, taskbar overlay — that stays correct while the window sits in the tray.
 - Per-row unread dot, hover actions, and popovers that animate in; all of it under the motion switch.
+- Mail rows lead with a sender monogram in the account colour and tint their background while unread; narrow screens get two-line previews and 16pt text, while desktop keeps the compact metrics.
+- Swiping a row left on iOS and Android reveals archive, star and delete; desktop keeps the hover actions.
+- The message list groups into Today, Yesterday and Earlier, each header carrying its unread count.
+- `Cmd+W` closes Pebble, and the app icon badge refreshes from the stored unread count at launch and whenever the window comes forward, so it no longer waits for a sync to finish.
+- New mail raises a system notification; the first run turns it on (you still have to allow it in System Settings) and Settings › Notifications turns it off again.
+- The message body sizes itself to its content, so the whole reader page scrolls as one surface instead of the body scrolling inside its own frame.
 
 ### Accounts and network
 

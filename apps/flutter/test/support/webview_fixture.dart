@@ -65,6 +65,22 @@ class FakeWebViewController extends PlatformWebViewController {
     delegate = handler as FakeNavigationDelegate;
   }
 
+  final channels = <String, void Function(JavaScriptMessage)>{};
+
+  @override
+  Future<void> runJavaScript(String javaScript) async {
+    calls.add('runjs');
+  }
+
+  @override
+  Future<void> addJavaScriptChannel(
+    JavaScriptChannelParams javaScriptChannelParams,
+  ) async {
+    calls.add('channel:${javaScriptChannelParams.name}');
+    channels[javaScriptChannelParams.name] =
+        javaScriptChannelParams.onMessageReceived;
+  }
+
   @override
   Future<Object> runJavaScriptReturningResult(String javaScript) async {
     calls.add('runjs');

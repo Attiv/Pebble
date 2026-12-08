@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
 import 'mail_actions.dart';
+import 'pebble_form.dart';
 import 'rust_api.dart';
 
 class AccountSmtpEditor extends StatefulWidget {
@@ -269,24 +270,17 @@ class _AccountSmtpEditorState extends State<AccountSmtpEditor> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(label),
-        const SizedBox(height: 8),
-        Semantics(
-          label: label,
-          child: CupertinoTextField(
-            key: ValueKey(id),
-            controller: controller,
-            enabled: _current && !_working,
-            obscureText: password,
-            autocorrect: false,
-            enableSuggestions: false,
-            enableIMEPersonalizedLearning: false,
-            keyboardType: keyboard,
-            textDirection: TextDirection.ltr,
-            padding: const EdgeInsets.all(12),
-            onChanged: (_) => setState(_resetFeedback),
-          ),
-        ),
+
+        PebbleFormField(
+  fieldKey: ValueKey(id),
+  controller: controller,
+  label: label,
+  secret: password,
+  enabled: _current && !_working,
+  keyboardType: keyboard,
+  textDirection: TextDirection.ltr,
+  onChanged: (_) => setState(_resetFeedback),
+),
       ],
     ),
   );
@@ -322,15 +316,9 @@ class _AccountSmtpEditorState extends State<AccountSmtpEditor> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Semantics(
-                          header: true,
-                          child: Text(
-                            zh ? '发信设置（SMTP）' : 'SMTP settings',
-                            style: CupertinoTheme.of(context)
-                                .textTheme
-                                .navTitleTextStyle,
-                          ),
-                        ),
+                        PebbleFormTitle(
+  zh ? '发信设置（SMTP）' : 'SMTP settings',
+),
                         const SizedBox(height: 16),
                         Text(
                           widget.account.email,

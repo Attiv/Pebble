@@ -56,11 +56,15 @@ class SyncModePreferences {
     return '$prefix:${Uri.encodeComponent(canonical)}';
   }
 
+  /// 读取通知偏好；`null` 表示此资料库从未做过选择（2026-12-08）。
+  Future<bool?> loadNotificationsPreference(String profileDirectory) async {
+    return _storage.getBool(
+      await _key(profileDirectory, 'pebble-notifications'),
+    );
+  }
+
   Future<bool> loadNotificationsEnabled(String profileDirectory) async {
-    return await _storage.getBool(
-          await _key(profileDirectory, 'pebble-notifications'),
-        ) ??
-        false;
+    return await loadNotificationsPreference(profileDirectory) ?? false;
   }
 
   Future<void> saveNotificationsEnabled(

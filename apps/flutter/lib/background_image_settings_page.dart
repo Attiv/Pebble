@@ -6,6 +6,8 @@ import 'package:file_selector/file_selector.dart' show XTypeGroup;
 
 import 'background_image_preferences.dart';
 import 'document_files.dart';
+import 'pebble_form.dart';
+import 'pebble_tokens.dart';
 import 'profile_accounts.dart';
 import 'rust_api.dart';
 
@@ -283,6 +285,10 @@ class _BackgroundImageSettingsPageState
   Widget build(BuildContext context) {
     final image = widget.preferences.image;
     final busy = _busy || widget.preferences.busy;
+    final status = widget.preferences.status;
+    final ink = PebbleColors.text.resolveFrom(context);
+    final secondary = PebbleColors.textSecondary.resolveFrom(context);
+    final tertiary = PebbleColors.textTertiary.resolveFrom(context);
     return CupertinoPageScaffold(
       child: CustomScrollView(
         slivers: [
@@ -296,118 +302,182 @@ class _BackgroundImageSettingsPageState
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 680),
                   child: Padding(
-                    padding: const EdgeInsets.all(24),
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        CupertinoListSection.insetGrouped(
-                          header: Text(_zh ? '背景图片' : 'Background image'),
+                        PebbleFormGroup(
+                          title: _zh ? '背景图片' : 'Background image',
+                          footnote: _zh
+                              ? '保存在当前资料库目录；支持 PNG、JPEG、GIF、WebP，最大 10 MiB。'
+                              : 'Stored in the current profile. PNG, JPEG, GIF, or WebP up to 10 MiB.',
                           children: [
-                            CupertinoListTile.notched(
-                              leading: image == null
-                                  ? const Icon(CupertinoIcons.photo)
-                                  : ClipRRect(
-                                      borderRadius: BorderRadius.circular(6),
-                                      child: SizedBox(
-                                        width: 64,
-                                        height: 42,
-                                        child: Image.file(
-                                          File(image.path),
-                                          fit: BoxFit.cover,
-                                          excludeFromSemantics: true,
-                                          errorBuilder: (_, _, _) =>
-                                              const Icon(CupertinoIcons.photo),
+                            // 预览 + 当前文件名
+                            Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Row(
+                                children: [
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(
+                                      PebbleRadius.control,
+                                    ),
+                                    child: SizedBox(
+                                      width: 72,
+                                      height: 48,
+                                      child: image == null
+                                          ? DecoratedBox(
+                                              decoration: BoxDecoration(
+                                                color: PebbleColors.sunken
+                                                    .resolveFrom(context),
+                                              ),
+                                              child: Icon(
+                                                CupertinoIcons.photo,
+                                                size: 20,
+                                                color: tertiary,
+                                              ),
+                                            )
+                                          : Image.file(
+                                              File(image.path),
+                                              fit: BoxFit.cover,
+                                              excludeFromSemantics: true,
+                                              errorBuilder: (_, _, _) => Icon(
+                                                CupertinoIcons.photo,
+                                                size: 20,
+                                                color: tertiary,
+                                              ),
+                                            ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Text(
+                                      image?.filename ??
+                                          (_zh
+                                              ? '未选择图片'
+                                              : 'No background image'),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        color: ink,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (image != null)
+                              PebbleFormActionRow(
+                                label: _zh ? '图片显示方式' : 'Image fit',
+                                value: _fitLabel(image.fit),
+                                onPressed: busy ? null : _chooseFit,
+                              ),
+                            if (image != null)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  14,
+                                  10,
+                                  14,
+                                  6,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        _zh ? '图片透明度' : 'Image opacity',
+                                        style: TextStyle(
+                                          fontSize: 15,
+                                          color: ink,
                                         ),
                                       ),
                                     ),
-                              leadingSize: 64,
-                              title: Text(
-                                image?.filename ??
-                                    (_zh ? '未选择图片' : 'No background image'),
+                                    Text(
+                                      '${(image.opacity * 100).round()}%',
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        color: secondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                              subtitle: Text(
-                                _zh
-                                    ? '保存在当前资料库目录；支持 PNG、JPEG、GIF、WebP，最大 10 MiB。'
-                                    : 'Stored in the current profile. PNG, JPEG, GIF, or WebP up to 10 MiB.',
+                            if (image != null)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  10,
+                                  0,
+                                  10,
+                                  8,
+                                ),
+                                child: Semantics(
+                                  label: _zh ? '图片透明度' : 'Image opacity',
+                                  value: '${(image.opacity * 100).round()}%',
+                                  child: CupertinoSlider(
+                                    min: 0.05,
+                                    max: 1,
+                                    divisions: 95,
+                                    value: image.opacity,
+                                    onChanged: busy
+                                        ? null
+                                        : widget.preferences.previewOpacity,
+                                    onChangeEnd: (_) => _saveOpacity(),
+                                  ),
+                                ),
                               ),
-                            ),
                           ],
                         ),
-                        CupertinoButton.filled(
-                          key: const ValueKey('choose-background-image'),
-                          onPressed:
-                              busy ||
-                                  widget.preferences.status ==
+                        const SizedBox(height: 16),
+                        PebbleFormButton(
+                          buttonKey: const ValueKey('choose-background-image'),
+                          label: _busy
+                              ? (_zh ? '正在保存…' : 'Saving…')
+                              : (_zh ? '选择图片…' : 'Choose image…'),
+                          primary: true,
+                          onPressed: busy ||
+                                  status ==
                                       BackgroundImagePreferenceStatus.loadError
                               ? null
                               : _chooseImage,
-                          child: Text(
-                            _busy
-                                ? (_zh ? '正在保存…' : 'Saving…')
-                                : (_zh ? '选择图片…' : 'Choose image…'),
-                          ),
                         ),
                         if (image != null) ...[
-                          CupertinoButton(
-                            key: const ValueKey('remove-background-image'),
+                          const SizedBox(height: 10),
+                          PebbleFormButton(
+                            buttonKey: const ValueKey('remove-background-image'),
+                            label: _zh ? '移除图片…' : 'Remove image…',
+                            destructive: true,
                             onPressed: busy ? null : _removeImage,
-                            child: Text(_zh ? '移除图片…' : 'Remove image…'),
-                          ),
-                          CupertinoListSection.insetGrouped(
-                            children: [
-                              CupertinoListTile.notched(
-                                title: Text(_zh ? '图片显示方式' : 'Image fit'),
-                                additionalInfo: Text(_fitLabel(image.fit)),
-                                onTap: busy ? null : _chooseFit,
-                              ),
-                            ],
-                          ),
-                          Text(_zh ? '图片透明度' : 'Image opacity'),
-                          Semantics(
-                            label: _zh ? '图片透明度' : 'Image opacity',
-                            value: '${(image.opacity * 100).round()}%',
-                            child: CupertinoSlider(
-                              min: 0.05,
-                              max: 1,
-                              divisions: 95,
-                              value: image.opacity,
-                              onChanged: busy
-                                  ? null
-                                  : widget.preferences.previewOpacity,
-                              onChangeEnd: (_) => _saveOpacity(),
-                            ),
                           ),
                         ],
                         if (_error != null ||
-                            widget.preferences.status ==
+                            status ==
                                 BackgroundImagePreferenceStatus.loadError ||
-                            widget.preferences.status ==
+                            status ==
                                 BackgroundImagePreferenceStatus.saveError)
-                          Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              _error ??
-                                  (_zh
-                                      ? '外观设置无法保存，请重试。'
-                                      : 'Appearance settings could not be saved. Please retry.'),
-                            ),
+                          PebbleFormStatus(
+                            _error ??
+                                (_zh
+                                    ? '外观设置无法保存，请重试。'
+                                    : 'Appearance settings could not be saved. Please retry.'),
+                            error: true,
                           ),
-                        if (widget.preferences.status ==
-                            BackgroundImagePreferenceStatus.loadError)
-                          CupertinoButton(
+                        if (status == BackgroundImagePreferenceStatus.loadError) ...[
+                          const SizedBox(height: 12),
+                          PebbleFormButton(
+                            label: _zh ? '重试读取' : 'Retry loading',
                             onPressed: busy ? null : widget.preferences.retry,
-                            child: Text(_zh ? '重试读取' : 'Retry loading'),
                           ),
-                        if (widget.preferences.status ==
-                            BackgroundImagePreferenceStatus.saveError)
-                          CupertinoButton(
+                        ],
+                        if (status == BackgroundImagePreferenceStatus.saveError) ...[
+                          const SizedBox(height: 12),
+                          PebbleFormButton(
+                            label: _zh ? '重试保存' : 'Retry saving',
                             onPressed: busy ? null : widget.preferences.retry,
-                            child: Text(_zh ? '重试保存' : 'Retry saving'),
                           ),
+                        ],
                         if (busy)
                           const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: CupertinoActivityIndicator(),
+                            padding: EdgeInsets.symmetric(vertical: 16),
+                            child: Center(child: CupertinoActivityIndicator()),
                           ),
                       ],
                     ),

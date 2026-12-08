@@ -12,6 +12,7 @@ import 'recipient_picker.dart';
 import 'document_files.dart';
 import 'assistant_page.dart';
 import 'mail_actions.dart';
+import 'pebble_tokens.dart';
 import 'rust_api.dart';
 
 const emptyComposeDraft = ComposeDraft(
@@ -771,42 +772,72 @@ class _ComposePageState extends State<ComposePage> with WidgetsBindingObserver {
       String id,
       String label,
       TextEditingController controller, {
-      bool body = false,
       bool email = false,
-    }) => Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      bool subject = false,
+      bool last = false,
+      String? placeholder,
+    }) => Container(
+      decoration: BoxDecoration(
+        border: last
+            ? null
+            : Border(
+                bottom: BorderSide(
+                  color: PebbleColors.border.resolveFrom(context),
+                  width: 0.5,
+                ),
+              ),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Text(label),
-          const SizedBox(height: 8),
-          Semantics(
-            label: label,
-            child: CupertinoTextField(
-              key: ValueKey(id),
-              controller: controller,
-              enabled: _textEditable,
-              keyboardType: body
-                  ? TextInputType.multiline
-                  : email
-                  ? TextInputType.emailAddress
-                  : TextInputType.text,
-              minLines: body ? 10 : 1,
-              maxLines: body ? null : 1,
-              autocorrect: !email,
-              enableSuggestions: !email,
-              padding: const EdgeInsets.all(12),
+          SizedBox(
+            width: 64,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 14,
+                color: PebbleColors.textSecondary.resolveFrom(context),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Semantics(
+              label: label,
+              child: CupertinoTextField(
+                key: ValueKey(id),
+                controller: controller,
+                enabled: _textEditable,
+                keyboardType: email
+                    ? TextInputType.emailAddress
+                    : TextInputType.text,
+                maxLines: 1,
+                autocorrect: !email,
+                enableSuggestions: !email,
+                placeholder: placeholder,
+                placeholderStyle: TextStyle(
+                  fontSize: 14,
+                  color: PebbleColors.textTertiary.resolveFrom(context),
+                ),
+                padding: const EdgeInsets.symmetric(vertical: 11),
+                decoration: const BoxDecoration(),
+                style: TextStyle(
+                  fontSize: subject ? 17 : 15,
+                  fontWeight: subject ? FontWeight.w600 : FontWeight.w400,
+                  color: PebbleColors.text.resolveFrom(context),
+                ),
+              ),
             ),
           ),
           if (email)
             CupertinoButton(
               key: ValueKey('$id-picker'),
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              alignment: AlignmentDirectional.centerEnd,
-              foregroundColor: CupertinoColors.label.resolveFrom(context),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              minimumSize: const Size(0, 32),
+              foregroundColor: PebbleColors.accent.resolveFrom(context),
               onPressed: _editable ? () => _chooseRecipient(controller) : null,
               child: Text(
-                zh ? '从联系人选择' : 'Choose from contacts',
+                zh ? '联系人' : 'Contacts',
                 style: const TextStyle(fontSize: 13),
               ),
             ),
@@ -952,20 +983,51 @@ class _ComposePageState extends State<ComposePage> with WidgetsBindingObserver {
                               zh ? '发送结果不明，已保留发件箱副本。请先核对服务器的已发送邮件，避免重复发送。' : 'Delivery is uncertain. An outbox copy is retained. Check Sent on the server before sending again.',
                           }),
                         ),
-                      field(
-                        'compose-to',
-                        zh ? '收件人（逗号分隔）' : 'To (comma separated)',
-                        _to,
-                        email: true,
+                      Container(
+                        decoration: BoxDecoration(
+                          color: PebbleColors.card.resolveFrom(context),
+                          border: Border.all(
+                            color: PebbleColors.border.resolveFrom(context),
+                          ),
+                          borderRadius: BorderRadius.circular(
+                            PebbleRadius.card,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            field(
+                              'compose-to',
+                              zh ? '收件人' : 'To',
+                              _to,
+                              email: true,
+                              placeholder: zh
+                                  ? '多个地址用逗号分隔'
+                                  : 'Separate addresses with commas',
+                            ),
+                            field(
+                              'compose-cc',
+                              zh ? '抄送' : 'Cc',
+                              _cc,
+                              email: true,
+                            ),
+                            field(
+                              'compose-bcc',
+                              zh ? '密送' : 'Bcc',
+                              _bcc,
+                              email: true,
+                            ),
+                            field(
+                              'compose-subject',
+                              zh ? '主题' : 'Subject',
+                              _subject,
+                              subject: true,
+                              last: true,
+                            ),
+                          ],
+                        ),
                       ),
-                      field('compose-cc', zh ? '抄送' : 'Cc', _cc, email: true),
-                      field(
-                        'compose-bcc',
-                        zh ? '密送' : 'Bcc',
-                        _bcc,
-                        email: true,
-                      ),
-                      field('compose-subject', zh ? '主题' : 'Subject', _subject),
+                      const SizedBox(height: 16),
                       if (_loadingSignature)
                         Center(
                           child: CupertinoActivityIndicator(

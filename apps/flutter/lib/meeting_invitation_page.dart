@@ -6,6 +6,7 @@ import 'mail_actions.dart';
 import 'profile_accounts.dart';
 import 'profile_editing_consent.dart';
 import 'rust_api.dart';
+import 'pebble_form.dart';
 
 typedef LoadCachedInvitation = Future<MeetingInvitation?> Function({
   required String profileDir,
@@ -313,16 +314,10 @@ class _MeetingInvitationPageState extends State<MeetingInvitationPage> {
                         )
                       else ...[
                         if (invitation != null) ...[
-                          Semantics(
-                            header: true,
-                            child: Text(
-                              invitation.summary ??
+                          PebbleFormTitle(
+  invitation.summary ??
                                   (_zh ? '无主题会议' : 'Untitled meeting'),
-                              style: CupertinoTheme.of(context)
-                                  .textTheme
-                                  .navTitleTextStyle,
-                            ),
-                          ),
+),
                           const SizedBox(height: 16),
                           if (invitation.cancelled)
                             Text(
@@ -423,15 +418,9 @@ class _MeetingInvitationPageState extends State<MeetingInvitationPage> {
                         ),
                         if (check != null) ...[
                           const SizedBox(height: 16),
-                          Semantics(
-                            header: true,
-                            child: Text(
-                              _zh ? '邀请诊断' : 'Invitation diagnostics',
-                              style: CupertinoTheme.of(context)
-                                  .textTheme
-                                  .navTitleTextStyle,
-                            ),
-                          ),
+                          PebbleFormTitle(
+  _zh ? '邀请诊断' : 'Invitation diagnostics',
+),
                           Text(
                             '${_zh ? '日历部分' : 'Calendar parts'}: ${check.calendarParts}',
                           ),

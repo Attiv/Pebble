@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'mail_actions.dart';
 import 'profile_editing_consent.dart';
+import 'pebble_form.dart';
 import 'rust_api.dart';
 
 enum _PushOperation { register, watches, unregister, forgetQuarantine }
@@ -361,19 +362,16 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
                             : null,
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    Text(_zh ? '推送服务器 HTTPS 地址' : 'Push server HTTPS URL'),
-                    const SizedBox(height: 8),
-                    CupertinoTextField(
-                      key: const ValueKey('push-server-url'),
-                      controller: _serverUrl,
-                      enabled: _ready,
-                      keyboardType: TextInputType.url,
-                      textDirection: TextDirection.ltr,
-                      autocorrect: false,
-                      onChanged: (_) => setState(() => _status = null),
-                      placeholder: 'https://push.example.com',
-                    ),
+                    PebbleFormField(
+  fieldKey: const ValueKey('push-server-url'),
+  controller: _serverUrl,
+  label: _zh ? '推送服务器 HTTPS 地址' : 'Push server HTTPS URL',
+  placeholder: 'https://push.example.com',
+  enabled: _ready,
+  keyboardType: TextInputType.url,
+  textDirection: TextDirection.ltr,
+  onChanged: (_) => setState(() => _status = null),
+),
                     const SizedBox(height: 12),
                     Text(
                       _zh

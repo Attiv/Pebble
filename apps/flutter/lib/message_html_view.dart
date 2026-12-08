@@ -97,6 +97,7 @@ class MessageHtmlView extends StatefulWidget {
     this.readingTheme = MessageReadingTheme.card,
     this.onOpenMailto,
     this.onTranslateSelection,
+    this.expandToContent = false,
   });
 
   final String sanitizedHtml;
@@ -104,6 +105,12 @@ class MessageHtmlView extends StatefulWidget {
   final MessageReadingTheme readingTheme;
   final OpenMailtoDraft? onOpenMailto;
   final MessageSelectionHandler? onTranslateSelection;
+
+  /// 正文按内容高度撑开，让外层页面整体滚动（2026-12-08）。
+  ///
+  /// 开启后宿主会启用 JavaScript 来测量文档高度；邮件自带脚本仍被文档 CSP
+  /// （`script-src 'none'`）拦死，宿主脚本只能读高度与用户自己的选区。
+  final bool expandToContent;
 
   @override
   State<MessageHtmlView> createState() => MessageHtmlViewState();
@@ -125,6 +132,8 @@ class MessageHtmlViewState extends State<MessageHtmlView> {
   /// scrolling inside a fixed frame.
   bool _inScrollView = false;
   double? _contentHeight;
+  Timer? _measureTimer;
+  Completer<void>? _measureWait;
 
   void _setInScrollView(bool value) {
     if (value == _inScrollView || !mounted) return;
@@ -134,6 +143,20 @@ class MessageHtmlViewState extends State<MessageHtmlView> {
       _inScrollView = value;
       _contentHeight = null;
     });
+    if (!value) return;
+    // The document may already be loaded when the view becomes embedded.
+    final future = _controller;
+    if (future == null) return;
+    final request = _request;
+    unawaited(
+      future
+          .then((controller) async {
+            if (!mounted || request != _request || !_inScrollView) return;
+            await _installHeightObserver(controller, request);
+            await _measureContentHeight(controller, request);
+          })
+          .catchError((Object _) {}),
+    );
   }
 
   @override
@@ -186,6 +209,11 @@ class MessageHtmlViewState extends State<MessageHtmlView> {
   @override
   void dispose() {
     ++_request;
+    _measureTimer?.cancel();
+    _measureTimer = null;
+    final wait = _measureWait;
+    if (wait != null && !wait.isCompleted) wait.complete();
+    _measureWait = null;
     _clearDocument();
     _selectionFocus.dispose();
     super.dispose();
@@ -203,10 +231,21 @@ class MessageHtmlViewState extends State<MessageHtmlView> {
     // own selection on request. Page scripts stay blocked by the
     // document CSP (`script-src 'none'`) and the sanitized HTML.
     await controller.setJavaScriptMode(
-      widget.onTranslateSelection == null
+      widget.onTranslateSelection == null && !widget.expandToContent
           ? JavaScriptMode.disabled
           : JavaScriptMode.unrestricted,
     );
+    if (widget.expandToContent) {
+      try {
+        await controller.addJavaScriptChannel(
+          'pebbleContentHeight',
+          onMessageReceived: (message) =>
+              _applyMeasuredHeight(message.message, request),
+        );
+      } catch (_) {
+        // 平台不支持 JS 通道时退回到一次性测量，正文仍会撑高。
+      }
+    }
     await controller.setNavigationDelegate(
       NavigationDelegate(
         onNavigationRequest: (navigation) {
@@ -240,6 +279,7 @@ class MessageHtmlViewState extends State<MessageHtmlView> {
           if (mounted && request == _request) {
             setState(() => _loading = false);
             if (_inScrollView) {
+              unawaited(_installHeightObserver(controller, request));
               unawaited(_measureContentHeight(controller, request));
             }
           }
@@ -272,9 +312,21 @@ class MessageHtmlViewState extends State<MessageHtmlView> {
     WebViewController controller,
     int request,
   ) async {
-    if (widget.onTranslateSelection == null) return;
+    if (!widget.expandToContent && widget.onTranslateSelection == null) {
+      return;
+    }
     for (final delay in const [Duration.zero, Duration(milliseconds: 450)]) {
-      if (delay != Duration.zero) await Future<void>.delayed(delay);
+      if (delay != Duration.zero) {
+        // 可取消的等待：视图销毁时不能留下悬挂的定时器。
+        final wait = Completer<void>();
+        _measureTimer?.cancel();
+        _measureTimer = Timer(delay, () {
+          if (!wait.isCompleted) wait.complete();
+        });
+        _measureWait = wait;
+        await wait.future;
+        if (identical(_measureWait, wait)) _measureWait = null;
+      }
       if (!mounted || request != _request || !_inScrollView) return;
       try {
         final raw = await controller.runJavaScriptReturningResult(
@@ -295,6 +347,29 @@ class MessageHtmlViewState extends State<MessageHtmlView> {
         return;
       }
     }
+  }
+
+  /// 装一个 ResizeObserver，文档高度变化（图片加载完、字体回落、宽度变化）
+  /// 时主动上报，避免只在加载完成那一刻量一次。
+  Future<void> _installHeightObserver(
+    WebViewController controller,
+    int request,
+  ) async {
+    if (!widget.expandToContent) return;
+    if (!mounted || request != _request || !_inScrollView) return;
+    try {
+      await controller.runJavaScript(_heightObserverScript);
+    } catch (_) {
+      // The one-shot measurements below still apply.
+    }
+  }
+
+  void _applyMeasuredHeight(String raw, int request) {
+    if (!mounted || request != _request || !_inScrollView) return;
+    final value = double.tryParse(raw.trim());
+    if (value == null || value <= 0) return;
+    final height = value.clamp(120.0, 200000.0);
+    if (_contentHeight != height) setState(() => _contentHeight = height);
   }
 
   /// Read the user's current selection from the WebView body and hand
@@ -607,6 +682,32 @@ class MessageHtmlViewState extends State<MessageHtmlView> {
     );
   }
 }
+
+/// 文档高度观察脚本：立即上报一次，之后随内容尺寸变化持续上报。
+const _heightObserverScript = r'''
+(function () {
+  if (window.__pebbleHeightWatch) return;
+  window.__pebbleHeightWatch = true;
+  function report() {
+    var h = Math.max(
+      document.documentElement ? document.documentElement.scrollHeight : 0,
+      document.body ? document.body.scrollHeight : 0
+    );
+    if (h > 0 && window.pebbleContentHeight) {
+      window.pebbleContentHeight.postMessage(String(h));
+    }
+  }
+  report();
+  try {
+    new ResizeObserver(report).observe(document.documentElement);
+    if (document.body) new ResizeObserver(report).observe(document.body);
+  } catch (e) {}
+  window.addEventListener('load', report);
+  setTimeout(report, 400);
+  setTimeout(report, 1200);
+  setTimeout(report, 3000);
+})();
+''';
 
 /// fwfh's table layout treats legacy pixel widths as hard
 /// constraints, which crushes text cells inside nested email

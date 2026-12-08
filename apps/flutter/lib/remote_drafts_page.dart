@@ -1,6 +1,8 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'mail_actions.dart';
+import 'pebble_form.dart';
+import 'pebble_tokens.dart';
 import 'rust_api.dart';
 
 class RemoteDraftsPage extends StatefulWidget {
@@ -185,6 +187,10 @@ class _RemoteDraftsPageState extends State<RemoteDraftsPage> {
   @override
   Widget build(BuildContext context) {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final ink = PebbleColors.text.resolveFrom(context);
+    final secondary = PebbleColors.textSecondary.resolveFrom(context);
+    final tertiary = PebbleColors.textTertiary.resolveFrom(context);
+    final drafts = _current ? _drafts : const <RemoteComposeSummary>[];
     return PopScope<ComposeDraft>(
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) {
@@ -202,88 +208,149 @@ class _RemoteDraftsPageState extends State<RemoteDraftsPage> {
             child: Text(zh ? '刷新' : 'Refresh'),
           ),
         ),
-        child: SafeArea(
-          child: ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              Text(_owner.account.email),
-              const SizedBox(height: 16),
-              Text(
-                zh
-                    ? '按页浏览 Gmail / Outlook / IMAP 草稿；列表显示内容预览，恢复时读取完整邮件。邮件源文件最大 64 MiB，单附件最大 25 MiB。'
-                    : 'Browse Gmail / Outlook / IMAP draft previews one page at a time. Recovery reads the complete message. Message source limit: 64 MiB; each attachment: 25 MiB.',
+        child: PebbleFormBody(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 8, 6, 0),
+              child: Text(
+                _owner.account.email,
+                textDirection: TextDirection.ltr,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: ink,
+                ),
               ),
-              if (_owner.account.provider == 'imap') ...[
-                const SizedBox(height: 8),
-                Text(
-                  zh
-                      ? 'IMAP 需要已同步的草稿文件夹。邮件头过大时无法显示预览，请使用服务器客户端。分页期间文件夹新增或删除邮件时，请刷新列表。'
-                      : 'IMAP requires a synced Drafts folder. Oversized message headers cannot be previewed here; use the provider client. Refresh if messages are added or removed while paging.',
-                ),
-              ],
-              const SizedBox(height: 16),
-              if (!_current)
-                Text(
-                  zh ? '账户或编辑权限已更改，请关闭后重新打开。' : 'Account or editing access changed. Close and reopen this page.',
-                ),
-              if (_busy)
-                Center(
+            ),
+            PebbleFormNote(
+              zh
+                  ? '按页浏览 Gmail / Outlook / IMAP 草稿；列表显示内容预览，恢复时读取完整邮件。邮件源文件最大 64 MiB，单附件最大 25 MiB。'
+                  : 'Browse Gmail / Outlook / IMAP draft previews one page at a time. Recovery reads the complete message. Message source limit: 64 MiB; each attachment: 25 MiB.',
+            ),
+            if (_owner.account.provider == 'imap')
+              PebbleFormNote(
+                zh
+                    ? 'IMAP 需要已同步的草稿文件夹。邮件头过大时无法显示预览，请使用服务器客户端。分页期间文件夹新增或删除邮件时，请刷新列表。'
+                    : 'IMAP requires a synced Drafts folder. Oversized message headers cannot be previewed here; use the provider client. Refresh if messages are added or removed while paging.',
+              ),
+            if (!_current)
+              PebbleFormStatus(
+                zh
+                    ? '账户或编辑权限已更改，请关闭后重新打开。'
+                    : 'Account or editing access changed. Close and reopen this page.',
+                error: true,
+              ),
+            if (_busy)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Center(
                   child: CupertinoActivityIndicator(
                     animating: ModalRoute.isCurrentOf(context) ?? true,
                   ),
                 ),
-              if (_failed)
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    zh
-                        ? '草稿操作未完成。请刷新列表，并检查账户权限、草稿文件夹和文件大小；恢复中断时先检查本地草稿，避免重复副本。'
-                        : 'The draft action did not finish. Refresh the list and check account access, the Drafts folder and size limits. After interrupted recovery, check local drafts before creating another copy.',
-                  ),
-                ),
-              if (_failed && _current && !_busy)
-                CupertinoButton(
-                  onPressed: () => _load(reset: _retryReset),
-                  child: Text(zh ? '重新加载列表' : 'Reload list'),
-                ),
-              if (_loaded &&
-                  !_busy &&
-                  !_failed &&
-                  _drafts.isEmpty &&
-                  _next == null)
-                Text(zh ? '服务器暂无草稿。' : 'No server drafts.'),
-              for (final draft in _current ? _drafts : <RemoteComposeSummary>[])
-                CupertinoListTile(
-                  title: Text(
-                    draft.subject.isEmpty
-                        ? zh
-                              ? '无主题'
-                              : 'No subject'
-                        : draft.subject,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Text(
-                    draft.to.join(', '),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: const CupertinoListTileChevron(),
-                  onTap: !_current || _busy ? null : () => _recover(draft),
-                ),
-              if (_next != null && !_limited)
-                CupertinoButton(
-                  onPressed: !_current || _busy
-                      ? null
-                      : () => _load(reset: false),
-                  child: Text(zh ? '加载更多' : 'Load more'),
-                ),
-              if (_limited && _next != null)
-                Text(
-                  zh ? '已达到浏览上限，尚未展示全部草稿。请在服务器客户端查找其余草稿。' : 'Browsing limit reached; more drafts remain. Use the provider client to find the remaining drafts.',
-                ),
+              ),
+            if (_failed)
+              PebbleFormStatus(
+                zh
+                    ? '草稿操作未完成。请刷新列表，并检查账户权限、草稿文件夹和文件大小；恢复中断时先检查本地草稿，避免重复副本。'
+                    : 'The draft action did not finish. Refresh the list and check account access, the Drafts folder and size limits. After interrupted recovery, check local drafts before creating another copy.',
+                error: true,
+              ),
+            if (_failed && _current && !_busy) ...[
+              const SizedBox(height: 12),
+              PebbleFormButton(
+                label: zh ? '重新加载列表' : 'Reload list',
+                onPressed: () => _load(reset: _retryReset),
+              ),
             ],
-          ),
+            if (_loaded &&
+                !_busy &&
+                !_failed &&
+                _drafts.isEmpty &&
+                _next == null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 40),
+                child: Column(
+                  children: [
+                    Icon(CupertinoIcons.doc_text, size: 36, color: tertiary),
+                    const SizedBox(height: 10),
+                    Text(
+                      zh ? '服务器暂无草稿。' : 'No server drafts.',
+                      style: TextStyle(fontSize: 14, color: secondary),
+                    ),
+                  ],
+                ),
+              ),
+            if (drafts.isNotEmpty)
+              PebbleFormGroup(
+                children: [
+                  for (final draft in drafts)
+                    CupertinoButton(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      minimumSize: const Size(0, 52),
+                      alignment: AlignmentDirectional.centerStart,
+                      onPressed: !_current || _busy
+                          ? null
+                          : () => _recover(draft),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  draft.subject.isEmpty
+                                      ? zh
+                                            ? '无主题'
+                                            : 'No subject'
+                                      : draft.subject,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 15, color: ink),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  draft.to.join(', '),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: secondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Icon(
+                            CupertinoIcons.chevron_forward,
+                            size: 15,
+                            color: tertiary,
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            if (_next != null && !_limited) ...[
+              const SizedBox(height: 16),
+              PebbleFormButton(
+                label: zh ? '加载更多' : 'Load more',
+                onPressed: !_current || _busy
+                    ? null
+                    : () => _load(reset: false),
+              ),
+            ],
+            if (_limited && _next != null)
+              PebbleFormNote(
+                zh
+                    ? '已达到浏览上限，尚未展示全部草稿。请在服务器客户端查找其余草稿。'
+                    : 'Browsing limit reached; more drafts remain. Use the provider client to find the remaining drafts.',
+              ),
+          ],
         ),
       ),
     );

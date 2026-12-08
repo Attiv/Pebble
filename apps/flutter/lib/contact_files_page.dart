@@ -6,6 +6,7 @@ import 'package:file_selector/file_selector.dart' show XTypeGroup;
 import 'package:flutter/foundation.dart' show ValueListenable;
 
 import 'document_files.dart';
+import 'pebble_form.dart';
 import 'mail_actions.dart';
 
 class ContactFilesPage extends StatefulWidget {
@@ -213,50 +214,56 @@ class _ContactFilesPageState extends State<ContactFilesPage> {
       navigationBar: CupertinoNavigationBar(
         middle: Text(_zh ? '导入与导出联系人' : 'Import and export contacts'),
       ),
-      child: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: ListView(
-              padding: const EdgeInsets.all(20),
-              children: [
-                if (_invalid)
-                  Text(
-                    _zh
-                        ? '资料库或编辑权限已变更，请返回。'
-                        : 'The profile or editing access changed. Go back.',
-                  ),
-                Text(
-                  _zh ? '导入 vCard 3.0' : 'Import vCard 3.0',
-                  style: CupertinoTheme.of(context).textTheme.navTitleTextStyle,
-                ),
-                Text(
-                  _zh ? '支持多个邮箱、主要邮箱、姓名与备注。不会删除已有联系人。' : 'Includes multiple addresses, primary address, name and notes. Existing contacts are retained.',
-                ),
-                CupertinoButton(
-                  key: const ValueKey('choose-vcard'),
-                  onPressed: _ready ? _choose : null,
-                  child: Text(_zh ? '选择 vCard 文件' : 'Choose vCard file'),
-                ),
-                if (_filename != null) Text(_filename!),
-                CupertinoButton(
-                  key: const ValueKey('import-vcard'),
-                  onPressed: _ready && _data != null ? _import : null,
-                  child: Text(_zh ? '确认导入' : 'Import selected file'),
-                ),
-                const SizedBox(height: 24),
-                CupertinoButton(
-                  key: const ValueKey('export-vcard'),
-                  onPressed: _ready ? _export : null,
-                  child: Text(_zh ? '导出全部联系人' : 'Export all contacts'),
-                ),
-                if (_busy) const Center(child: CupertinoActivityIndicator()),
-                if (_status != null)
-                  Semantics(liveRegion: true, child: Text(_status!)),
-              ],
+      child: PebbleFormBody(
+        children: [
+          if (_invalid)
+            PebbleFormStatus(
+              _zh
+                  ? '资料库或编辑权限已变更，请返回。'
+                  : 'The profile or editing access changed. Go back.',
+              error: true,
             ),
+          PebbleFormGroup(
+            title: _zh ? '导入 vCard 3.0' : 'Import vCard 3.0',
+            footnote: _zh
+                ? '支持多个邮箱、主要邮箱、姓名与备注。不会删除已有联系人。'
+                : 'Includes multiple addresses, primary address, name and notes. Existing contacts are retained.',
+            children: [
+              PebbleFormActionRow(
+                actionKey: const ValueKey('choose-vcard'),
+                label: _zh ? '选择 vCard 文件' : 'Choose vCard file',
+                value: _filename,
+                icon: CupertinoIcons.folder,
+                onPressed: _ready ? _choose : null,
+              ),
+            ],
           ),
-        ),
+          const SizedBox(height: 12),
+          PebbleFormButton(
+            buttonKey: const ValueKey('import-vcard'),
+            label: _zh ? '确认导入' : 'Import selected file',
+            primary: true,
+            onPressed: _ready && _data != null ? _import : null,
+          ),
+          const SizedBox(height: 20),
+          PebbleFormGroup(
+            title: _zh ? '导出' : 'Export',
+            children: [
+              PebbleFormActionRow(
+                actionKey: const ValueKey('export-vcard'),
+                label: _zh ? '导出全部联系人' : 'Export all contacts',
+                icon: CupertinoIcons.arrow_up_doc,
+                onPressed: _ready ? _export : null,
+              ),
+            ],
+          ),
+          if (_busy)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Center(child: CupertinoActivityIndicator()),
+            ),
+          if (_status != null) PebbleFormStatus(_status!),
+        ],
       ),
     ),
   );

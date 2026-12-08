@@ -58,7 +58,7 @@ class MessageFlagActions extends StatelessWidget {
     }) => Expanded(
       child: CupertinoButton(
         key: ValueKey(key),
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
         onPressed: busy || deleteBusy || moveBusy || boardBusy || disabled
             ? null
             : callback,
@@ -66,18 +66,18 @@ class MessageFlagActions extends StatelessWidget {
             ? Semantics(
                 label: text,
                 button: true,
-                child: Icon(icon, size: 20, color: iconColor ?? ink),
+                child: Icon(icon, size: 22, color: iconColor ?? ink),
               )
             : Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(icon, size: 20, color: iconColor ?? ink),
-                  const SizedBox(height: 3),
+                  Icon(icon, size: 22, color: iconColor ?? ink),
+                  const SizedBox(height: 4),
                   Text(
                     text,
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontSize: PebbleType.caption,
+                      fontSize: PebbleDensity.meta(context),
                       color: subInk,
                     ),
                   ),
@@ -91,7 +91,7 @@ class MessageFlagActions extends StatelessWidget {
         border: Border(
           top: BorderSide(
             color: PebbleColors.border.resolveFrom(context),
-            width: 1,
+            width: 0.5,
           ),
         ),
       ),

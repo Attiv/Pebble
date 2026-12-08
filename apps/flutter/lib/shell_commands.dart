@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'shortcut_bindings.dart';
+import 'pebble_tokens.dart';
 
 bool get desktopCommandsSupported => switch (defaultTargetPlatform) {
   TargetPlatform.macOS ||
@@ -360,13 +361,28 @@ class _ShellCommandPaletteState extends State<ShellCommandPalette> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.all(20),
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
                     child: CupertinoSearchTextField(
                       key: const ValueKey('command-query'),
                       controller: _query,
                       focusNode: _queryFocus,
                       autofocus: true,
                       placeholder: zh ? '搜索命令' : 'Find a command',
+                      backgroundColor: PebbleColors.sunken.resolveFrom(context),
+                      borderRadius: BorderRadius.circular(
+                        PebbleRadius.control,
+                      ),
+                      itemColor: PebbleColors.textSecondary.resolveFrom(
+                        context,
+                      ),
+                      placeholderStyle: TextStyle(
+                        fontSize: 15,
+                        color: PebbleColors.textTertiary.resolveFrom(context),
+                      ),
+                      style: TextStyle(
+                        fontSize: 15,
+                        color: PebbleColors.text.resolveFrom(context),
+                      ),
                       onChanged: (_) {
                         setState(() => _selected = 0);
                         if (_scroll.hasClients) _scroll.jumpTo(0);
@@ -380,20 +396,26 @@ class _ShellCommandPaletteState extends State<ShellCommandPalette> {
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
                     child: Semantics(
                       liveRegion: true,
                       child: Text(
                         results.isEmpty
                             ? (zh ? '没有匹配命令' : 'No matching commands')
                             : '${zh ? '已选择：' : 'Selected: '}${active!.label(zh)}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: PebbleColors.textSecondary.resolveFrom(
+                            context,
+                          ),
+                        ),
                       ),
                     ),
                   ),
                   Expanded(
                     child: SingleChildScrollView(
                       controller: _scroll,
-                      padding: const EdgeInsets.all(20),
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -401,40 +423,115 @@ class _ShellCommandPaletteState extends State<ShellCommandPalette> {
                             Semantics(
                               key: _rowKeys[command],
                               selected: command == active,
-                              child: CupertinoButton(
-                                key: ValueKey('command-${command.name}'),
-                                padding: EdgeInsets.zero,
-                                onPressed: _enabled(command)
-                                    ? () => _finish(command)
-                                    : null,
-                                child: CupertinoListTile(
-                                  backgroundColor: command == active
-                                      ? CupertinoColors.tertiarySystemFill
-                                            .resolveFrom(context)
+                              child: Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: CupertinoButton(
+                                  key: ValueKey('command-${command.name}'),
+                                  padding: EdgeInsets.zero,
+                                  borderRadius: BorderRadius.circular(
+                                    PebbleRadius.control,
+                                  ),
+                                  onPressed: _enabled(command)
+                                      ? () => _finish(command)
                                       : null,
-                                  title: Text(command.label(zh), maxLines: 2),
-                                  subtitle:
-                                      !_enabled(command) ||
-                                          mailShortcutLabel(
-                                            context,
-                                            command.action,
-                                          ).isNotEmpty
-                                      ? Text(
-                                          [
-                                            if (mailShortcutLabel(
-                                              context,
-                                              command.action,
-                                            ).isNotEmpty)
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: command == active
+                                          ? PebbleColors.accent.withValues(
+                                              alpha: 0.12,
+                                            )
+                                          : null,
+                                      borderRadius: BorderRadius.circular(
+                                        PebbleRadius.control,
+                                      ),
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 10,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                command.label(zh),
+                                                maxLines: 2,
+                                                style: TextStyle(
+                                                  fontSize: 15,
+                                                  color: _enabled(command)
+                                                      ? command == active
+                                                            ? PebbleColors.accent
+                                                            : PebbleColors.text
+                                                                  .resolveFrom(
+                                                                    context,
+                                                                  )
+                                                      : PebbleColors
+                                                            .textTertiary
+                                                            .resolveFrom(
+                                                              context,
+                                                            ),
+                                                ),
+                                              ),
+                                              if (!_enabled(command) ||
+                                                  mailShortcutLabel(
+                                                    context,
+                                                    command.action,
+                                                  ).isNotEmpty) ...[
+                                                const SizedBox(height: 2),
+                                                Text(
+                                                  [
+                                                    if (mailShortcutLabel(
+                                                      context,
+                                                      command.action,
+                                                    ).isNotEmpty)
+                                                      mailShortcutLabel(
+                                                        context,
+                                                        command.action,
+                                                      ),
+                                                    if (!_enabled(command))
+                                                      zh
+                                                          ? '需要可用的资料库账户'
+                                                          : 'Requires an available profile account',
+                                                  ].join(' · '),
+                                                  maxLines: 3,
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    color: PebbleColors
+                                                        .textSecondary
+                                                        .resolveFrom(context),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                        if (mailShortcutLabel(
+                                          context,
+                                          command.action,
+                                        ).isNotEmpty)
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              left: 10,
+                                            ),
+                                            child: Text(
                                               mailShortcutLabel(
                                                 context,
                                                 command.action,
                                               ),
-                                            if (!_enabled(command))
-                                              zh ? '需要可用的资料库账户' : 'Requires an available profile account',
-                                          ].join('\n'),
-                                          maxLines: 3,
-                                        )
-                                      : null,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: PebbleColors
+                                                    .textTertiary
+                                                    .resolveFrom(context),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),

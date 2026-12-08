@@ -26,6 +26,7 @@ import 'models.dart';
 import 'outlook_provider.dart';
 import 'outlook_sync.dart';
 import 'pop3_provider.dart';
+import 'pebble_log.dart';
 import 'pop3_sync.dart';
 import 'raw_message.dart';
 import 'rules.dart';
@@ -516,8 +517,9 @@ class SyncRuntimeService {
     var failed = false;
     try {
       await _dispatchPass(accountId, handler.onMessage, () => failed = true);
-    } catch (_) {
+    } catch (error, stack) {
       failed = true;
+      logPebbleError('sync pass $phase failed for account $accountId', error, stack);
     }
     if (failed) {
       handler.onProgress(accountId, 'error', phase);

@@ -3,6 +3,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
 import 'document_files.dart';
+import 'pebble_form.dart';
 import 'shortcut_bindings.dart';
 
 class ShortcutSettingsPage extends StatefulWidget {
@@ -132,97 +133,96 @@ class _ShortcutSettingsPageState extends State<ShortcutSettingsPage> {
         navigationBar: CupertinoNavigationBar(
           middle: Text(_zh ? '自定义快捷键' : 'Custom shortcuts'),
         ),
-        child: SafeArea(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 720),
-              child: ListView(
-                padding: const EdgeInsets.all(20),
-                children: [
-                  Text(
-                    _zh
-                        ? '仅用于桌面键盘。设置按此设备的资料库保存；Ctrl 在 Mac 上也接受 Command。输入框与输入法组合输入保留原有行为，系统占用的快捷键可能无法送达。Escape 始终可以关闭阅读器或取消录制。'
-                        : 'Desktop keyboards only. Settings are saved for this profile on this device. Ctrl also accepts Command on Mac. Text inputs and IME composition keep their normal behavior; system shortcuts may not reach the app. Escape always closes a reader or cancels recording.',
-                  ),
-                  if (busy) const Center(child: CupertinoActivityIndicator()),
-                  if (preferences.failed || _notice != null)
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        _notice ??
-                            (_zh
-                                ? '无法读取或保存快捷键，当前保留默认值或上次成功值。重新加载后重试。'
-                                : 'Shortcuts could not be read or saved. Defaults or the last saved values remain. Reload and retry.'),
-                      ),
-                    ),
-                  CupertinoButton(
-                    onPressed: busy ? null : preferences.reload,
-                    child: Text(_zh ? '重新加载' : 'Reload'),
-                  ),
-                  CupertinoListSection.insetGrouped(
-                    children: [
-                      for (final action in MailShortcut.values)
-                        CupertinoListTile.notched(
-                          title: Text(action.label(_zh)),
-                          subtitle: Text(
-                            preferences.binding(action).isEmpty
-                                ? (_zh ? '未绑定' : 'Unbound')
-                                : preferences.binding(action),
-                          ),
-                          trailing: const CupertinoListTileChevron(),
-                          onTap: busy ? null : () => _record(action),
-                        ),
-                    ],
-                  ),
-                  CupertinoButton(
-                    onPressed: busy || preferences.hasSaved ? null : _import,
-                    child: Text(_zh ? '导入旧版快捷键' : 'Import legacy shortcuts'),
-                  ),
-                  if (preferences.hasSaved)
-                    Text(
-                      _zh ? '此资料库已有保存值，导入不会覆盖它们。' : 'This profile already has saved values; import preserves them.',
-                    ),
-                  CupertinoButton(
-                    onPressed: busy
-                        ? null
-                        : () async {
-                            final revision = preferences.revision;
-                            final allow = await showCupertinoDialog<bool>(
-                              context: context,
-                              builder: (context) => CupertinoAlertDialog(
-                                title: Text(
-                                  _zh ? '恢复默认快捷键？' : 'Reset shortcuts?',
-                                ),
-                                content: Text(
-                                  _zh ? '将替换此资料库的自定义快捷键，旧版导入仍保持关闭。' : 'Replace this profile’s custom shortcuts. Legacy import remains disabled.',
-                                ),
-                                actions: [
-                                  CupertinoDialogAction(
-                                    onPressed: () =>
-                                        Navigator.pop(context, false),
-                                    child: Text(_zh ? '取消' : 'Cancel'),
-                                  ),
-                                  CupertinoDialogAction(
-                                    isDestructiveAction: true,
-                                    onPressed: () =>
-                                        Navigator.pop(context, true),
-                                    child: Text(_zh ? '恢复默认' : 'Reset'),
-                                  ),
-                                ],
-                              ),
-                            );
-                            if (mounted &&
-                                allow == true &&
-                                revision == preferences.revision) {
-                              await _save(preferences.reset);
-                            }
-                          },
-                    child: Text(_zh ? '恢复默认快捷键' : 'Reset shortcuts'),
-                  ),
-                ],
-              ),
+        child: PebbleFormBody(
+          maxWidth: 720,
+          children: [
+            PebbleFormNote(
+              _zh
+                  ? '仅用于桌面键盘。设置按此设备的资料库保存；Ctrl 在 Mac 上也接受 Command。输入框与输入法组合输入保留原有行为，系统占用的快捷键可能无法送达。Escape 始终可以关闭阅读器或取消录制。'
+                  : 'Desktop keyboards only. Settings are saved for this profile on this device. Ctrl also accepts Command on Mac. Text inputs and IME composition keep their normal behavior; system shortcuts may not reach the app. Escape always closes a reader or cancels recording.',
             ),
-          ),
+            if (busy)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 14),
+                child: Center(child: CupertinoActivityIndicator()),
+              ),
+            if (preferences.failed || _notice != null)
+              PebbleFormStatus(
+                _notice ??
+                    (_zh
+                        ? '无法读取或保存快捷键，当前保留默认值或上次成功值。重新加载后重试。'
+                        : 'Shortcuts could not be read or saved. Defaults or the last saved values remain. Reload and retry.'),
+                error: preferences.failed && _notice == null,
+              ),
+            PebbleFormGroup(
+              title: _zh ? '快捷键' : 'Shortcuts',
+              children: [
+                for (final action in MailShortcut.values)
+                  PebbleFormActionRow(
+                    label: action.label(_zh),
+                    value: preferences.binding(action).isEmpty
+                        ? (_zh ? '未绑定' : 'Unbound')
+                        : preferences.binding(action),
+                    onPressed: busy ? null : () => _record(action),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            PebbleFormButton(
+              label: _zh ? '重新加载' : 'Reload',
+              onPressed: busy ? null : preferences.reload,
+            ),
+            const SizedBox(height: 10),
+            PebbleFormButton(
+              label: _zh ? '导入旧版快捷键' : 'Import legacy shortcuts',
+              onPressed: busy || preferences.hasSaved ? null : _import,
+            ),
+            if (preferences.hasSaved)
+              PebbleFormNote(
+                _zh
+                    ? '此资料库已有保存值，导入不会覆盖它们。'
+                    : 'This profile already has saved values; import preserves them.',
+              ),
+            const SizedBox(height: 10),
+            PebbleFormButton(
+              label: _zh ? '恢复默认快捷键' : 'Reset shortcuts',
+              destructive: true,
+              onPressed: busy
+                  ? null
+                  : () async {
+                      final revision = preferences.revision;
+                      final allow = await showCupertinoDialog<bool>(
+                        context: context,
+                        builder: (context) => CupertinoAlertDialog(
+                          title: Text(
+                            _zh ? '恢复默认快捷键？' : 'Reset shortcuts?',
+                          ),
+                          content: Text(
+                            _zh
+                                ? '将替换此资料库的自定义快捷键，旧版导入仍保持关闭。'
+                                : 'Replace this profile’s custom shortcuts. Legacy import remains disabled.',
+                          ),
+                          actions: [
+                            CupertinoDialogAction(
+                              onPressed: () => Navigator.pop(context, false),
+                              child: Text(_zh ? '取消' : 'Cancel'),
+                            ),
+                            CupertinoDialogAction(
+                              isDestructiveAction: true,
+                              onPressed: () => Navigator.pop(context, true),
+                              child: Text(_zh ? '恢复默认' : 'Reset'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (mounted &&
+                          allow == true &&
+                          revision == preferences.revision) {
+                        await _save(preferences.reset);
+                      }
+                    },
+            ),
+          ],
         ),
       );
     },

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'mail_actions.dart';
+import 'pebble_form.dart';
 import 'rust_api.dart';
 
 class _Condition {
@@ -433,268 +434,255 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
           onPressed: _ready ? _save : null,
           child: Text(
             _zh ? '保存' : 'Save',
-            style: TextStyle(fontWeight: FontWeight.w600),
+            style: const TextStyle(fontWeight: FontWeight.w600),
           ),
         ),
       ),
-      child: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720),
-            child: ListView(
-              padding: const EdgeInsets.all(20),
-              children: [
-                if (_invalid)
-                  Text(
-                    _zh ? '编辑权限或资料库已变更，请关闭此编辑器。' : 'Editing access or the profile changed. Close this editor.',
-                  ),
-                if (_parseError)
-                  Text(
-                    _zh ? '原规则的条件或动作格式不受支持，已保留原记录。可关闭后在原客户端修复，或删除此规则后重新创建。' : 'This rule has unsupported conditions or actions. Its original record is retained. Repair it in the existing client, or delete and recreate it.',
-                  ),
-                Text(_zh ? '规则名称' : 'Rule name'),
-                const SizedBox(height: 8),
-                CupertinoTextField(
-                  key: const ValueKey('mail-rule-name'),
-                  controller: _name,
-                  enabled: _ready,
-                  maxLength: 512,
-                  onChanged: (_) => setState(() {}),
+      child: PebbleFormBody(
+        maxWidth: 720,
+        children: [
+          if (_invalid)
+            PebbleFormStatus(
+              _zh
+                  ? '编辑权限或资料库已变更，请关闭此编辑器。'
+                  : 'Editing access or the profile changed. Close this editor.',
+              error: true,
+            ),
+          if (_parseError)
+            PebbleFormStatus(
+              _zh
+                  ? '原规则的条件或动作格式不受支持，已保留原记录。可关闭后在原客户端修复，或删除此规则后重新创建。'
+                  : 'This rule has unsupported conditions or actions. Its original record is retained. Repair it in the existing client, or delete and recreate it.',
+              error: true,
+            ),
+          PebbleFormGroup(
+            title: _zh ? '规则' : 'Rule',
+            children: [
+              PebbleFormField(
+                fieldKey: const ValueKey('mail-rule-name'),
+                label: _zh ? '规则名称' : 'Rule name',
+                controller: _name,
+                enabled: _ready,
+                maxLength: 512,
+                onChanged: (_) => setState(() {}),
+              ),
+              PebbleFormField(
+                label: _zh ? '优先级（较小数字先执行）' : 'Priority (lower numbers run first)',
+                controller: _priority,
+                enabled: _ready,
+                keyboardType: const TextInputType.numberWithOptions(
+                  signed: true,
                 ),
-                const SizedBox(height: 16),
-                Text(
-                  _zh ? '优先级（较小数字先执行）' : 'Priority (lower numbers run first)',
-                ),
-                const SizedBox(height: 8),
-                CupertinoTextField(
-                  controller: _priority,
-                  enabled: _ready,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    signed: true,
+                onChanged: (_) => setState(() {}),
+              ),
+              PebbleFormSwitchRow(
+                label: _zh ? '启用规则' : 'Enable rule',
+                value: _enabled,
+                onChanged: _ready
+                    ? (value) => setState(() => _enabled = value)
+                    : null,
+              ),
+            ],
+          ),
+          PebbleFormGroup(
+            title: _zh ? '匹配条件' : 'Conditions',
+            children: [
+              PebbleFormActionRow(
+                label: _zh ? '条件关系' : 'Match conditions',
+                value: _operator == 'and'
+                    ? (_zh ? '满足全部条件' : 'Match all')
+                    : (_zh ? '满足任一条件' : 'Match any'),
+                onPressed: _ready
+                    ? () async {
+                        final chosen = await _choose(
+                          _zh ? '条件关系' : 'Match conditions',
+                          ['and', 'or'],
+                          (value) => value == 'and'
+                              ? (_zh ? '满足全部条件' : 'Match all')
+                              : (_zh ? '满足任一条件' : 'Match any'),
+                        );
+                        if (chosen != null && _current) {
+                          setState(() => _operator = chosen);
+                        }
+                      }
+                    : null,
+              ),
+            ],
+          ),
+          // 每条条件一张卡片：字段 / 匹配方式 / 值 / 移除
+          for (final condition in _conditions)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: PebbleFormGroup(
+                children: [
+                  PebbleFormActionRow(
+                    label: _zh ? '条件字段' : 'Condition field',
+                    value: _fieldName(condition.field),
+                    onPressed: _ready
+                        ? () async {
+                            final chosen = await _choose(
+                              _zh ? '条件字段' : 'Condition field',
+                              _fields,
+                              _fieldName,
+                            );
+                            if (chosen != null && _current) {
+                              setState(() {
+                                condition.field = chosen;
+                                if (chosen == 'has_attachment') {
+                                  condition.value.text = 'true';
+                                }
+                              });
+                            }
+                          }
+                        : null,
                   ),
-                  onChanged: (_) => setState(() {}),
-                ),
-                Row(
-                  children: [
-                    Expanded(child: Text(_zh ? '启用规则' : 'Enable rule')),
-                    CupertinoSwitch(
-                      value: _enabled,
-                      onChanged: _ready
-                          ? (value) => setState(() => _enabled = value)
+                  PebbleFormActionRow(
+                    label: _zh ? '匹配方式' : 'Match',
+                    value: _opName(condition.op),
+                    onPressed: _ready
+                        ? () async {
+                            final chosen = await _choose(
+                              _zh ? '匹配方式' : 'Match',
+                              _ops,
+                              _opName,
+                            );
+                            if (chosen != null && _current) {
+                              setState(() => condition.op = chosen);
+                            }
+                          }
+                        : null,
+                  ),
+                  PebbleFormField(
+                    label: _zh ? '匹配内容' : 'Match value',
+                    placeholder: condition.field == 'has_attachment'
+                        ? 'true / false'
+                        : null,
+                    controller: condition.value,
+                    enabled: _ready,
+                    onChanged: (_) => setState(() {}),
+                  ),
+                  if (_conditions.length > 1)
+                    PebbleFormActionRow(
+                      label: _zh ? '移除此条件' : 'Remove condition',
+                      icon: CupertinoIcons.trash,
+                      destructive: true,
+                      onPressed: _ready
+                          ? () {
+                              setState(() => _conditions.remove(condition));
+                              WidgetsBinding.instance.addPostFrameCallback(
+                                (_) => condition.value.dispose(),
+                              );
+                            }
                           : null,
                     ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  _zh ? '匹配条件' : 'Conditions',
-                  style: CupertinoTheme.of(context).textTheme.navTitleTextStyle,
-                ),
-                CupertinoButton(
-                  onPressed: _ready
-                      ? () async {
-                          final chosen = await _choose(
-                            _zh ? '条件关系' : 'Match conditions',
-                            ['and', 'or'],
-                            (value) => value == 'and'
-                                ? (_zh ? '满足全部条件' : 'Match all')
-                                : (_zh ? '满足任一条件' : 'Match any'),
-                          );
-                          if (chosen != null && _current) {
-                            setState(() => _operator = chosen);
-                          }
-                        }
-                      : null,
-                  child: Text(
-                    _operator == 'and'
-                        ? (_zh ? '满足全部条件' : 'Match all conditions')
-                        : (_zh ? '满足任一条件' : 'Match any condition'),
-                  ),
-                ),
-                for (final condition in _conditions)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Wrap(
-                          children: [
-                            CupertinoButton(
-                              onPressed: _ready
-                                  ? () async {
-                                      final chosen = await _choose(
-                                        _zh ? '条件字段' : 'Condition field',
-                                        _fields,
-                                        _fieldName,
-                                      );
-                                      if (chosen != null && _current) {
-                                        setState(() {
-                                          condition.field = chosen;
-                                          if (chosen == 'has_attachment') {
-                                            condition.value.text = 'true';
-                                          }
-                                        });
-                                      }
-                                    }
-                                  : null,
-                              child: Text(_fieldName(condition.field)),
-                            ),
-                            CupertinoButton(
-                              onPressed: _ready
-                                  ? () async {
-                                      final chosen = await _choose(
-                                        _zh ? '匹配方式' : 'Match',
-                                        _ops,
-                                        _opName,
-                                      );
-                                      if (chosen != null && _current) {
-                                        setState(() => condition.op = chosen);
-                                      }
-                                    }
-                                  : null,
-                              child: Text(_opName(condition.op)),
-                            ),
-                          ],
-                        ),
-                        CupertinoTextField(
-                          controller: condition.value,
-                          enabled: _ready,
-                          placeholder: condition.field == 'has_attachment'
-                              ? 'true / false'
-                              : (_zh ? '匹配内容' : 'Match value'),
-                          onChanged: (_) => setState(() {}),
-                        ),
-                        if (_conditions.length > 1)
-                          CupertinoButton(
-                            onPressed: _ready
-                                ? () {
-                                    setState(
-                                      () => _conditions.remove(condition),
-                                    );
-                                    WidgetsBinding.instance
-                                        .addPostFrameCallback(
-                                          (_) => condition.value.dispose(),
-                                        );
-                                  }
-                                : null,
-                            child: Text(_zh ? '移除此条件' : 'Remove condition'),
-                          ),
-                      ],
-                    ),
-                  ),
-                CupertinoButton(
-                  onPressed: _ready && _conditions.length < 100
-                      ? () => setState(() => _conditions.add(_Condition()))
-                      : null,
-                  child: Text(_zh ? '添加条件' : 'Add condition'),
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  _zh ? '执行动作' : 'Actions',
-                  style: CupertinoTheme.of(context).textTheme.navTitleTextStyle,
-                ),
-                for (final action in _actions)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        CupertinoButton(
-                          onPressed: _ready
-                              ? () async {
-                                  final chosen = await _choose(
-                                    _zh ? '执行动作' : 'Action',
-                                    _types,
-                                    _actionName,
-                                  );
-                                  if (chosen != null && _current) {
-                                    setState(() {
-                                      action.type = chosen;
-                                      action.value.text =
-                                          chosen == 'SetKanbanColumn'
-                                          ? 'todo'
-                                          : '';
-                                    });
-                                  }
-                                }
-                              : null,
-                          child: Text(_actionName(action.type)),
-                        ),
-                        if (action.type == 'AddLabel')
-                          CupertinoTextField(
-                            controller: action.value,
-                            enabled: _ready,
-                            placeholder: _zh ? '标签名称' : 'Label name',
-                            maxLength: 128,
-                            onChanged: (_) => setState(() {}),
-                          ),
-                        if (action.type == 'MoveToFolder')
-                          CupertinoButton(
-                            onPressed: _ready
-                                ? () => _chooseFolder(action)
-                                : null,
-                            child: Text(
-                              _folderNames[action.value.text] ??
-                                  (_zh
-                                      ? '选择目标文件夹'
-                                      : 'Choose destination folder'),
-                            ),
-                          ),
-                        if (action.type == 'SetKanbanColumn')
-                          CupertinoButton(
-                            onPressed: _ready
-                                ? () async {
-                                    final chosen = await _choose(
-                                      _zh ? '看板列' : 'Board column',
-                                      ['todo', 'waiting', 'done'],
-                                      (value) => switch (value) {
-                                        'todo' => _zh ? '待办' : 'To do',
-                                        'waiting' => _zh ? '等待' : 'waiting',
-                                        _ => _zh ? '完成' : 'done',
-                                      },
-                                    );
-                                    if (chosen != null && _current) {
-                                      setState(
-                                        () => action.value.text = chosen,
-                                      );
-                                    }
-                                  }
-                                : null,
-                            child: Text(switch (action.value.text) {
-                              'todo' => _zh ? '待办' : 'To do',
-                              'waiting' => _zh ? '等待' : 'waiting',
-                              _ => _zh ? '完成' : 'done',
-                            }),
-                          ),
-                        if (_actions.length > 1)
-                          CupertinoButton(
-                            onPressed: _ready
-                                ? () {
-                                    setState(() => _actions.remove(action));
-                                    WidgetsBinding.instance
-                                        .addPostFrameCallback(
-                                          (_) => action.value.dispose(),
-                                        );
-                                  }
-                                : null,
-                            child: Text(_zh ? '移除此动作' : 'Remove action'),
-                          ),
-                      ],
-                    ),
-                  ),
-                CupertinoButton(
-                  onPressed: _ready && _actions.length < 100
-                      ? () => setState(() => _actions.add(_Action()))
-                      : null,
-                  child: Text(_zh ? '添加动作' : 'Add action'),
-                ),
-                if (_busy) const Center(child: CupertinoActivityIndicator()),
-                if (_error != null)
-                  Semantics(liveRegion: true, child: Text(_error!)),
-              ],
+                ],
+              ),
             ),
+          const SizedBox(height: 12),
+          PebbleFormButton(
+            label: _zh ? '添加条件' : 'Add condition',
+            onPressed: _ready && _conditions.length < 100
+                ? () => setState(() => _conditions.add(_Condition()))
+                : null,
           ),
-        ),
+          const SizedBox(height: 24),
+          for (final action in _actions)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: PebbleFormGroup(
+                title: _zh ? '执行动作' : 'Action',
+                children: [
+                  PebbleFormActionRow(
+                    label: _zh ? '动作类型' : 'Action type',
+                    value: _actionName(action.type),
+                    onPressed: _ready
+                        ? () async {
+                            final chosen = await _choose(
+                              _zh ? '执行动作' : 'Action',
+                              _types,
+                              _actionName,
+                            );
+                            if (chosen != null && _current) {
+                              setState(() {
+                                action.type = chosen;
+                                action.value.text =
+                                    chosen == 'SetKanbanColumn' ? 'todo' : '';
+                              });
+                            }
+                          }
+                        : null,
+                  ),
+                  if (action.type == 'AddLabel')
+                    PebbleFormField(
+                      label: _zh ? '标签名称' : 'Label name',
+                      controller: action.value,
+                      enabled: _ready,
+                      maxLength: 128,
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  if (action.type == 'MoveToFolder')
+                    PebbleFormActionRow(
+                      label: _zh ? '目标文件夹' : 'Destination folder',
+                      value:
+                          _folderNames[action.value.text] ??
+                          (_zh ? '选择目标文件夹' : 'Choose destination folder'),
+                      onPressed: _ready ? () => _chooseFolder(action) : null,
+                    ),
+                  if (action.type == 'SetKanbanColumn')
+                    PebbleFormActionRow(
+                      label: _zh ? '看板列' : 'Board column',
+                      value: switch (action.value.text) {
+                        'todo' => _zh ? '待办' : 'To do',
+                        'waiting' => _zh ? '等待' : 'waiting',
+                        _ => _zh ? '完成' : 'done',
+                      },
+                      onPressed: _ready
+                          ? () async {
+                              final chosen = await _choose(
+                                _zh ? '看板列' : 'Board column',
+                                ['todo', 'waiting', 'done'],
+                                (value) => switch (value) {
+                                  'todo' => _zh ? '待办' : 'To do',
+                                  'waiting' => _zh ? '等待' : 'waiting',
+                                  _ => _zh ? '完成' : 'done',
+                                },
+                              );
+                              if (chosen != null && _current) {
+                                setState(() => action.value.text = chosen);
+                              }
+                            }
+                          : null,
+                    ),
+                  if (_actions.length > 1)
+                    PebbleFormActionRow(
+                      label: _zh ? '移除此动作' : 'Remove action',
+                      icon: CupertinoIcons.trash,
+                      destructive: true,
+                      onPressed: _ready
+                          ? () {
+                              setState(() => _actions.remove(action));
+                              WidgetsBinding.instance.addPostFrameCallback(
+                                (_) => action.value.dispose(),
+                              );
+                            }
+                          : null,
+                    ),
+                ],
+              ),
+            ),
+          PebbleFormButton(
+            label: _zh ? '添加动作' : 'Add action',
+            onPressed: _ready && _actions.length < 100
+                ? () => setState(() => _actions.add(_Action()))
+                : null,
+          ),
+          if (_busy)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Center(child: CupertinoActivityIndicator()),
+            ),
+          if (_error != null) PebbleFormStatus(_error!, error: true),
+        ],
       ),
     ),
   );

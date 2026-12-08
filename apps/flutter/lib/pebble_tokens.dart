@@ -124,6 +124,37 @@ abstract final class PebbleColors {
         color: _warm ? textSecondaryWL : textSecondaryNL,
         darkColor: _warm ? textSecondaryWD : textSecondaryND,
       );
+  // 新增层级（2026-12-08 重设计）：下沉面（搜索框/输入框/填充块）、
+  // 未读淡底（5–6% 强调色）、三级文字（时间戳、分组标题）。
+  static const sunkenNL = Color(0xFFF5F5F7);
+  static const sunkenND = Color(0xFF18181A);
+  static const sunkenWL = Color(0xFFFBF5EE);
+  static const sunkenWD = Color(0xFF1C1714);
+  static const unreadTintNL = Color(0x0E007AFF);
+  static const unreadTintND = Color(0x1A0A84FF);
+  static const unreadTintWL = Color(0x0FC85F38);
+  static const unreadTintWD = Color(0x1AE8835F);
+  static const textTertiaryNL = Color(0xFF9A9AA0);
+  static const textTertiaryND = Color(0xFF7C7C82);
+  static const textTertiaryWL = Color(0xFFA69586);
+  static const textTertiaryWD = Color(0xFF8B7C70);
+
+  static CupertinoDynamicColor get sunken =>
+      CupertinoDynamicColor.withBrightness(
+        color: _warm ? sunkenWL : sunkenNL,
+        darkColor: _warm ? sunkenWD : sunkenND,
+      );
+  static CupertinoDynamicColor get unreadTint =>
+      CupertinoDynamicColor.withBrightness(
+        color: _warm ? unreadTintWL : unreadTintNL,
+        darkColor: _warm ? unreadTintWD : unreadTintND,
+      );
+  static CupertinoDynamicColor get textTertiary =>
+      CupertinoDynamicColor.withBrightness(
+        color: _warm ? textTertiaryWL : textTertiaryNL,
+        darkColor: _warm ? textTertiaryWD : textTertiaryND,
+      );
+
   static const hover = CupertinoDynamicColor.withBrightness(
     color: hoverL,
     darkColor: hoverD,
@@ -162,7 +193,7 @@ abstract final class PebbleSpace {
       xl = 16,
       xxl = 20,
       huge = 32;
-  static const double sidebarWidth = 200, sidebarCollapsedWidth = 48;
+  static const double sidebarWidth = 232, sidebarCollapsedWidth = 48;
   static const double titleBarHeight = 44, statusBarHeight = 24;
   static const double sidebarRowPaddingH = 10, sidebarRowPaddingV = 6;
   static const double listRowHeight = 76,
@@ -173,6 +204,34 @@ abstract final class PebbleSpace {
   static const double pagePadding = 20;
   static const double settingsContentMaxWidth = 640;
   static const double listPaneMin = 260, listPaneMax = 360; // 宽比 32%
+
+  /// 触控目标下限（2026-12-08）：任何可点元素在手机上不小于 44×44。
+  static const double touchTarget = 44;
+}
+
+/// 密度分档（2026-12-08 重设计）。
+///
+/// 手机按触控重排信息，桌面保留紧凑但把过小的字号抬到 12 以上。
+/// 页面层通过这里的取值器拿字号与度量，不再直接写死 13/12.5/11。
+abstract final class PebbleDensity {
+  static const double breakpoint = 900;
+
+  /// 窄屏（手机 / 窄窗口）走触控密度。
+  static bool isCompact(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < breakpoint;
+
+  static double sender(BuildContext context) => isCompact(context) ? 16 : 14;
+  static double subject(BuildContext context) => isCompact(context) ? 15 : 13.5;
+  static double snippet(BuildContext context) => isCompact(context) ? 14 : 12.5;
+  static double meta(BuildContext context) => isCompact(context) ? 13 : 12;
+  static double avatar(BuildContext context) => isCompact(context) ? 40 : 32;
+  static double rowPaddingH(BuildContext context) =>
+      isCompact(context) ? 16 : 14;
+  static double rowPaddingV(BuildContext context) =>
+      isCompact(context) ? 12 : 11;
+  static double rowMinHeight(BuildContext context) =>
+      isCompact(context) ? 88 : 72;
+  static int snippetLines(BuildContext context) => isCompact(context) ? 2 : 1;
 }
 
 /// 圆角（px）
@@ -184,6 +243,11 @@ abstract final class PebbleRadius {
   static const double xl = 10; // 附件瓦片、编辑器对话框
   static const double xxl = 12; // 命令面板、消息面
   static const double pill = 999;
+
+  // 2026-12-08 起新界面只用这四档；上面的旧档位保留给尚未重做的页面。
+  static const double control = 10; // 按钮、输入框、搜索框
+  static const double card = 14; // 卡片、分组列表
+  static const double panel = 20; // 面板、弹层
 }
 
 /// 动效 —— 曲线为旧 cubic-bezier(0.22, 1, 0.36, 1)

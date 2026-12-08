@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io' show Platform;
+import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
@@ -12,6 +14,7 @@ import 'profile_editing_consent.dart';
 import 'account_colors.dart';
 import 'shell_commands.dart';
 import 'shortcut_bindings.dart';
+import 'pebble_swipe_actions.dart';
 import 'pebble_tokens.dart';
 import 'pebble_toast.dart';
 
@@ -145,8 +148,47 @@ class _MailboxPageState extends State<MailboxPage> {
   final _selected = <String>{};
   String? _batchStatus;
 
+  /// 左滑操作只在触屏平台启用；桌面端保留 hover 操作条。
+  bool get _swipeEnabled => Platform.isIOS || Platform.isAndroid;
+
   bool get _hasAccounts =>
       !widget.accounts.hasError && (widget.accounts.data?.isNotEmpty ?? false);
+
+  /// 日期分桶：0 今天、1 昨天、2 更早。
+  int _dateBucket(int seconds) {
+    if (seconds < -8640000000000 || seconds > 8640000000000) return 2;
+    final date = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(date.year, date.month, date.day);
+    final diff = today.difference(day).inDays;
+    if (diff == 0) return 0;
+    if (diff == 1) return 1;
+    return 2;
+  }
+
+  /// 列表项：分组头与邮件行交替，按邮件日期切段（2026-12-08 新增）。
+  List<Object> _groupedItems() {
+    final counts = <int, int>{};
+    for (final message in _messages) {
+      if (message.isRead) continue;
+      final bucket = _dateBucket(message.dateSeconds.toInt());
+      counts[bucket] = (counts[bucket] ?? 0) + 1;
+    }
+    final items = <Object>[];
+    int? last;
+    for (final message in _messages) {
+      final bucket = _dateBucket(message.dateSeconds.toInt());
+      if (last == null || bucket != last) {
+        items.add(
+          _MailboxGroupHeader(bucket: bucket, unread: counts[bucket] ?? 0),
+        );
+        last = bucket;
+      }
+      items.add(message);
+    }
+    return items;
+  }
 
   bool get _keyboardCurrent =>
       mounted &&
@@ -355,6 +397,14 @@ class _MailboxPageState extends State<MailboxPage> {
       });
     }
   }
+
+  bool get _currentFolderIsTrash =>
+      widget.view == MailboxView.folders &&
+      _folders
+              .where((folder) => folder.id == widget.selectedFolderId)
+              .firstOrNull
+              ?.role ==
+          'trash';
 
   bool get _currentFolderIsJunk =>
       widget.view == MailboxView.folders &&
@@ -1286,6 +1336,7 @@ class _MailboxPageState extends State<MailboxPage> {
   @override
   Widget build(BuildContext context) {
     final chinese = widget.locale.languageCode == 'zh';
+    final items = _groupedItems();
     final update = widget.syncProgress;
     final progressText = switch (update?.phase) {
       MailboxSyncPhase.preparing => chinese ? '正在准备同步…' : 'Preparing to sync…',
@@ -1341,9 +1392,13 @@ class _MailboxPageState extends State<MailboxPage> {
             }
             return false;
           },
-          child: CustomScrollView(
-            controller: _scroll,
-            slivers: [
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // 内容列限宽 880 并居中；窄窗口与阅读窗格打开时不留边。
+              final side = math.max(0.0, (constraints.maxWidth - 880) / 2);
+              return CustomScrollView(
+                controller: _scroll,
+                slivers: [
               CupertinoSliverNavigationBar(
                 alwaysShowMiddle: false,
                 middle: Text(title),
@@ -1362,8 +1417,8 @@ class _MailboxPageState extends State<MailboxPage> {
                   ),
                 ),
               ),
-              SliverConstrainedCrossAxis(
-                maxExtent: 880,
+              SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: side),
                 sliver: SliverMainAxisGroup(
                   slivers: [
                     if (widget.onSearchSubmit != null)
@@ -1416,8 +1471,8 @@ class _MailboxPageState extends State<MailboxPage> {
                 ),
               ),
               if (_hasAccounts) ...[
-                SliverConstrainedCrossAxis(
-                  maxExtent: 880,
+                SliverPadding(
+                  padding: EdgeInsets.symmetric(horizontal: side),
                   sliver: SliverMainAxisGroup(
                     slivers: [
                       if (showToolbar)
@@ -1554,7 +1609,8 @@ class _MailboxPageState extends State<MailboxPage> {
                                               label: chinese
                                                   ? '清空废纸篓…'
                                                   : 'Empty Trash…',
-                                              destructive: true,
+                                              destructive:
+                                                  _currentFolderIsTrash,
                                               onPressed: _batchBusy
                                                   ? null
                                                   : _openTrash,
@@ -1883,15 +1939,17 @@ class _MailboxPageState extends State<MailboxPage> {
                     ],
                   ),
                 ),
-                SliverConstrainedCrossAxis(
-                  maxExtent: 880,
+                SliverPadding(
+                  padding: EdgeInsets.symmetric(horizontal: side),
                   sliver: SliverMainAxisGroup(
                     slivers: [
                       SliverToBoxAdapter(child: SizedBox(key: _listStart)),
                       SliverList.builder(
-                        itemCount: _messages.length,
+                        itemCount: items.length,
                         itemBuilder: (context, index) {
-                          final message = _messages[index];
+                          final item = items[index];
+                          if (item is _MailboxGroupHeader) return item;
+                          final message = item as MessagePreview;
                           final request = _request;
                           final row = MailboxMessageRow(
                             key: ValueKey('message-${message.id}'),
@@ -1979,9 +2037,46 @@ class _MailboxPageState extends State<MailboxPage> {
                                     Expanded(child: row),
                                   ],
                                 );
+                          final swiped = _swipeEnabled && !_selecting
+                              ? PebbleSwipeActions(
+                                  actions: [
+                                    PebbleSwipeAction(
+                                      icon: CupertinoIcons.archivebox,
+                                      label: chinese ? '归档' : 'Archive',
+                                      onPressed: () => _rowAction(
+                                        message,
+                                        MailBatchAction.archive,
+                                      ),
+                                    ),
+                                    PebbleSwipeAction(
+                                      icon: message.isStarred
+                                          ? CupertinoIcons.star_fill
+                                          : CupertinoIcons.star,
+                                      label: chinese ? '星标' : 'Star',
+                                      color: PebbleColors.star,
+                                      onPressed: () => _rowAction(
+                                        message,
+                                        message.isStarred
+                                            ? MailBatchAction.unstar
+                                            : MailBatchAction.star,
+                                      ),
+                                    ),
+                                    PebbleSwipeAction(
+                                      icon: CupertinoIcons.trash,
+                                      label: chinese ? '删除' : 'Delete',
+                                      color: PebbleColors.danger,
+                                      onPressed: () => _rowAction(
+                                        message,
+                                        MailBatchAction.delete,
+                                      ),
+                                    ),
+                                  ],
+                                  child: content,
+                                )
+                              : content;
                           return KeyedSubtree(
                             key: _rowKeys[message.id],
-                            child: content,
+                            child: swiped,
                           );
                         },
                       ),
@@ -2078,7 +2173,9 @@ class _MailboxPageState extends State<MailboxPage> {
                   onRetry: accounts.hasError ? widget.onReload : null,
                   chinese: chinese,
                 ),
-            ],
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -2214,12 +2311,12 @@ class _MailboxMessageRowState extends State<MailboxMessageRow> {
   /// Renders [text] with the legacy search <mark> treatment (accent
   /// background, white text) on every case-insensitive occurrence of the
   /// whitespace-separated terms in [MailboxMessageRow.highlightQuery].
-  Widget _rowText(String text, TextStyle style) {
+  Widget _rowText(String text, TextStyle style, {int maxLines = 1}) {
     final query = widget.highlightQuery?.trim() ?? '';
     if (query.isEmpty) {
       return Text(
         text,
-        maxLines: 1,
+        maxLines: maxLines,
         overflow: TextOverflow.ellipsis,
         style: style,
       );
@@ -2231,7 +2328,7 @@ class _MailboxMessageRowState extends State<MailboxMessageRow> {
     if (terms.isEmpty) {
       return Text(
         text,
-        maxLines: 1,
+        maxLines: maxLines,
         overflow: TextOverflow.ellipsis,
         style: style,
       );
@@ -2262,7 +2359,7 @@ class _MailboxMessageRowState extends State<MailboxMessageRow> {
     }
     return Text.rich(
       TextSpan(style: style, children: spans),
-      maxLines: 1,
+      maxLines: maxLines,
       overflow: TextOverflow.ellipsis,
     );
   }
@@ -2300,10 +2397,56 @@ class _MailboxMessageRowState extends State<MailboxMessageRow> {
     }
   }
 
+  /// 发件人首字母头像用字（与详情页头部同一套规则）。
+  String _initials(String name, String address) {
+    final source = name.trim().isNotEmpty
+        ? name.trim()
+        : address.split('@').first.trim();
+    final words = source
+        .split(RegExp(r'[\s._+\-]+'))
+        .where((word) => word.isNotEmpty)
+        .toList();
+    if (words.isEmpty) return '?';
+    final head = words.first.characters.first;
+    if (RegExp(r'[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]')
+        .hasMatch(head)) {
+      return head;
+    }
+    return (words.length > 1
+            ? '$head${words[1].characters.first}'
+            : words.first.characters.take(2).join())
+        .toUpperCase();
+  }
+
+  Widget _labelChip(MailLabel label, Color fallback) {
+    final color = savedAccountColor(label.color) ?? fallback;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 120),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.13),
+          borderRadius: BorderRadius.circular(PebbleRadius.xs),
+        ),
+        child: Text(
+          label.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: color,
+            fontSize: 11,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final textColor = PebbleColors.text.resolveFrom(context);
     final secondary = PebbleColors.textSecondary.resolveFrom(context);
+    final tertiary = PebbleColors.textTertiary.resolveFrom(context);
     final customLabels = widget.labels
         .where((label) => !label.isSystem)
         .toList();
@@ -2319,7 +2462,16 @@ class _MailboxMessageRowState extends State<MailboxMessageRow> {
         ? PebbleColors.accent.withValues(alpha: 0.12)
         : _hovered
         ? PebbleColors.hover.resolveFrom(context)
-        : null;
+        : message.isRead
+        ? null
+        : PebbleColors.unreadTint.resolveFrom(context);
+    final senderName = message.fromName.trim().isEmpty
+        ? message.fromAddress
+        : message.fromName;
+    final avatarSize = PebbleDensity.avatar(context);
+    final avatarColor =
+        widget.accountColor ?? PebbleColors.accent.resolveFrom(context);
+    final rowPaddingV = PebbleDensity.rowPaddingV(context);
     return MergeSemantics(
       child: Semantics(
         selected: widget.keyboardSelected ? true : null,
@@ -2343,7 +2495,9 @@ class _MailboxMessageRowState extends State<MailboxMessageRow> {
             child: Stack(
               children: [
                 Container(
-                  constraints: const BoxConstraints(minHeight: 72),
+                  constraints: BoxConstraints(
+                    minHeight: PebbleDensity.rowMinHeight(context),
+                  ),
                   decoration: BoxDecoration(
                     color: background,
                     border: Border(
@@ -2354,12 +2508,17 @@ class _MailboxMessageRowState extends State<MailboxMessageRow> {
                     ),
                   ),
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 10, 14, 10),
+                    padding: EdgeInsets.fromLTRB(
+                      10,
+                      rowPaddingV,
+                      PebbleDensity.rowPaddingH(context),
+                      rowPaddingV,
+                    ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Padding(
-                          padding: const EdgeInsets.only(top: 5),
+                          padding: const EdgeInsets.only(top: 7),
                           child: SizedBox(
                             width: 8,
                             height: 8,
@@ -2373,51 +2532,66 @@ class _MailboxMessageRowState extends State<MailboxMessageRow> {
                                   ),
                           ),
                         ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 8),
+                        Container(
+                          width: avatarSize,
+                          height: avatarSize,
+                          decoration: BoxDecoration(
+                            color: avatarColor,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Center(
+                            child: Text(
+                              _initials(
+                                message.fromName,
+                                message.fromAddress,
+                              ),
+                              textScaler: TextScaler.noScaling,
+                              style: TextStyle(
+                                color: const Color(0xffffffff),
+                                fontSize: avatarSize * 0.38,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
                         Expanded(
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
                                 children: [
-                                  Flexible(
+                                  Expanded(
+                                    flex: 3,
                                     child: _rowText(
-                                      message.fromName.trim().isEmpty
-                                          ? message.fromAddress
-                                          : message.fromName,
+                                      senderName,
                                       TextStyle(
                                         color: textColor,
-                                        fontSize: PebbleType.body,
+                                        fontSize: PebbleDensity.sender(context),
                                         fontWeight: message.isRead
                                             ? FontWeight.w400
                                             : FontWeight.w600,
                                       ),
                                     ),
                                   ),
-                                  const Spacer(),
-                                  if (message.isStarred) ...[
-                                    const Icon(
-                                      CupertinoIcons.star_fill,
-                                      size: 13,
-                                      color: PebbleColors.star,
-                                    ),
-                                    const SizedBox(width: 6),
-                                  ],
-                                  if (message.hasAttachments) ...[
-                                    Icon(
-                                      CupertinoIcons.paperclip,
-                                      size: 13,
-                                      color: secondary,
-                                    ),
-                                    const SizedBox(width: 6),
-                                  ],
-                                  Text(
-                                    _listDate(message.dateSeconds.toInt()),
-                                    style: TextStyle(
-                                      color: secondary,
-                                      fontSize: PebbleType.caption,
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    flex: 2,
+                                    child: Text(
+                                      _listDate(message.dateSeconds.toInt()),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: message.isRead
+                                            ? tertiary
+                                            : PebbleColors.accent,
+                                        fontSize: PebbleDensity.meta(context),
+                                        fontWeight: message.isRead
+                                            ? FontWeight.w400
+                                            : FontWeight.w600,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -2429,98 +2603,81 @@ class _MailboxMessageRowState extends State<MailboxMessageRow> {
                                     : message.subject,
                                 TextStyle(
                                   color: textColor,
-                                  fontSize: PebbleType.subject,
+                                  fontSize: PebbleDensity.subject(context),
                                   fontWeight: message.isRead
                                       ? FontWeight.w400
                                       : FontWeight.w600,
                                 ),
                               ),
                               const SizedBox(height: 2),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: _rowText(
-                                      message.snippet,
-                                      TextStyle(
-                                        color: secondary,
-                                        fontSize: PebbleType.snippet,
+                              _rowText(
+                                message.snippet,
+                                TextStyle(
+                                  color: secondary,
+                                  fontSize: PebbleDensity.snippet(context),
+                                  height: 1.4,
+                                ),
+                                maxLines: PebbleDensity.snippetLines(context),
+                              ),
+                              if (message.hasAttachments ||
+                                  message.isStarred ||
+                                  customLabels.isNotEmpty ||
+                                  wakeTime.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    if (message.hasAttachments)
+                                      Icon(
+                                        CupertinoIcons.paperclip,
+                                        size: 13,
+                                        color: tertiary,
                                       ),
-                                    ),
-                                  ),
-                                  if (customLabels.isNotEmpty)
-                                    Flexible(
-                                      child: Row(
-                                        key: ValueKey(
-                                          'message-labels-${message.id}',
+                                    if (message.isStarred)
+                                      const Icon(
+                                        CupertinoIcons.star_fill,
+                                        size: 13,
+                                        color: PebbleColors.star,
+                                      ),
+                                    if (customLabels.isNotEmpty)
+                                      ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          maxWidth: 240,
                                         ),
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          for (final label in customLabels.take(
-                                            2,
-                                          ))
-                                            Flexible(
-                                              child: ConstrainedBox(
-                                                constraints:
-                                                    const BoxConstraints(
-                                                      maxWidth: 120,
-                                                    ),
-                                                child: Container(
-                                                  margin: const EdgeInsets.only(
-                                                    left: 6,
-                                                  ),
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                        horizontal: 5,
-                                                        vertical: 1,
-                                                      ),
-                                                  decoration: BoxDecoration(
-                                                    color:
-                                                        (savedAccountColor(
-                                                                  label.color,
-                                                                ) ??
-                                                                secondary)
-                                                            .withValues(
-                                                              alpha: 0.13,
-                                                            ),
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          3,
-                                                        ),
-                                                  ),
-                                                  child: Text(
-                                                    label.name,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      color:
-                                                          savedAccountColor(
-                                                            label.color,
-                                                          ) ??
-                                                          secondary,
-                                                      fontSize: 10,
-                                                      fontWeight:
-                                                          FontWeight.w500,
-                                                    ),
-                                                  ),
+                                        child: Row(
+                                          key: ValueKey(
+                                            'message-labels-${message.id}',
+                                          ),
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            for (final label in customLabels
+                                                .take(2))
+                                              Flexible(
+                                                child: _labelChip(
+                                                  label,
+                                                  secondary,
                                                 ),
                                               ),
-                                            ),
-                                        ],
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                ],
-                              ),
-                              if (wakeTime.isNotEmpty) ...[
-                                const SizedBox(height: 2),
-                                Text(
-                                  chinese
-                                      ? '恢复时间：$wakeTime'
-                                      : 'Snoozed until $wakeTime',
-                                  style: TextStyle(
-                                    color: secondary,
-                                    fontSize: PebbleType.caption,
-                                  ),
+                                    if (wakeTime.isNotEmpty)
+                                      Text(
+                                        chinese
+                                            ? '恢复时间：$wakeTime'
+                                            : 'Snoozed until $wakeTime',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: secondary,
+                                          fontSize: PebbleDensity.meta(
+                                            context,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ],
                             ],
@@ -2574,6 +2731,60 @@ class _MailboxMessageRowState extends State<MailboxMessageRow> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 列表日期分组头（2026-12-08 新增）：今天 / 昨天 / 更早 + 组内未读数。
+class _MailboxGroupHeader extends StatelessWidget {
+  const _MailboxGroupHeader({required this.bucket, required this.unread});
+
+  final int bucket;
+  final int unread;
+
+  @override
+  Widget build(BuildContext context) {
+    final chinese = Localizations.localeOf(context).languageCode == 'zh';
+    final tertiary = PebbleColors.textTertiary.resolveFrom(context);
+    final label = switch (bucket) {
+      0 => chinese ? '今天' : 'Today',
+      1 => chinese ? '昨天' : 'Yesterday',
+      _ => chinese ? '更早' : 'Earlier',
+    };
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+      child: Row(
+        children: [
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: tertiary,
+                fontSize: PebbleDensity.meta(context),
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.4,
+              ),
+            ),
+          ),
+          if (unread > 0) ...[
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                chinese ? '$unread 封未读' : '$unread unread',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: PebbleColors.accent,
+                  fontSize: PebbleDensity.meta(context),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

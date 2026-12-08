@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
 import 'mail_actions.dart';
+import 'pebble_form.dart';
 import 'rust_api.dart';
 
 class BoardPositionEditor extends StatefulWidget {
@@ -235,15 +236,9 @@ class _BoardPositionEditorState extends State<BoardPositionEditor> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Semantics(
-                        header: true,
-                        child: Text(
-                          zh ? '卡片排序值' : 'Card order value',
-                          style: CupertinoTheme.of(context)
-                              .textTheme
-                              .navTitleTextStyle,
-                        ),
-                      ),
+                      PebbleFormTitle(
+  zh ? '卡片排序值' : 'Card order value',
+),
                       const SizedBox(height: 16),
                       if (!current)
                         Text(
@@ -285,26 +280,19 @@ class _BoardPositionEditorState extends State<BoardPositionEditor> {
                           )
                         else if (_initial != null) ...[
                           Text('${zh ? '当前列' : 'Column'}: $columnTitle'),
-                          const SizedBox(height: 12),
-                          Semantics(
-                            label: zh ? '排序值' : 'Order value',
-                            child: CupertinoTextField(
-                              key: const ValueKey('board-position-text'),
-                              controller: _position,
-                              enabled: !_saving && !_confirming,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
+                          PebbleFormField(
+  fieldKey: const ValueKey('board-position-text'),
+  controller: _position,
+  label: zh ? '排序值' : 'Order value',
+  enabled: !_saving && !_confirming,
+  keyboardType: const TextInputType.numberWithOptions(
                                     signed: true,
                                   ),
-                              textInputAction: TextInputAction.done,
-                              autocorrect: false,
-                              enableSuggestions: false,
-                              onChanged: (_) => setState(() {
+  onChanged: (_) => setState(() {
                                 _saveError = false;
                                 _badValue = false;
                               }),
-                            ),
-                          ),
+),
                           if (_badValue)
                             Semantics(
                               liveRegion: true,

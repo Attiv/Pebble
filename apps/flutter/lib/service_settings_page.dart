@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'mail_actions.dart';
+import 'pebble_tokens.dart';
 import 'profile_editing_consent.dart';
 import 'rust_api.dart';
 
@@ -386,25 +387,83 @@ class _ServiceSettingsPageState extends State<ServiceSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    Widget field(
+    final ink = PebbleColors.text.resolveFrom(context);
+    final secondary = PebbleColors.textSecondary.resolveFrom(context);
+    final tertiary = PebbleColors.textTertiary.resolveFrom(context);
+    final hair = PebbleColors.border.resolveFrom(context);
+
+    List<Widget> separated(List<Widget> rows) {
+      final out = <Widget>[];
+      for (var i = 0; i < rows.length; i++) {
+        if (i > 0) out.add(Container(height: 0.5, color: hair));
+        out.add(rows[i]);
+      }
+      return out;
+    }
+
+    Widget groupTitle(String text) => Padding(
+      padding: const EdgeInsets.fromLTRB(6, 24, 6, 8),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.4,
+          color: secondary,
+        ),
+      ),
+    );
+
+    Widget footnote(String text) => Padding(
+      padding: const EdgeInsets.fromLTRB(6, 8, 6, 0),
+      child: Text(
+        text,
+        style: TextStyle(fontSize: 13, height: 1.5, color: secondary),
+      ),
+    );
+
+    Widget card(List<Widget> rows) => Container(
+      decoration: BoxDecoration(
+        color: PebbleColors.card.resolveFrom(context),
+        border: Border.all(color: hair),
+        borderRadius: BorderRadius.circular(PebbleRadius.card),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(children: separated(rows)),
+    );
+
+    Widget fieldRow(
       String name,
       TextEditingController controller, {
       bool secret = false,
       bool endpoint = false,
     }) => Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(name),
-          const SizedBox(height: 8),
+          Text(
+            name,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: secondary,
+            ),
+          ),
+          const SizedBox(height: 6),
           CupertinoTextField(
             controller: controller,
             enabled: _ready && _saved != null,
             obscureText: secret,
             enableSuggestions: false,
             autocorrect: false,
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: PebbleColors.sunken.resolveFrom(context),
+              borderRadius: BorderRadius.circular(PebbleRadius.control),
+              border: Border.all(color: hair),
+            ),
+            style: TextStyle(fontSize: 15, color: ink),
             onChanged: (_) => setState(() {
               if (endpoint) {
                 _key.clear();
@@ -416,6 +475,65 @@ class _ServiceSettingsPageState extends State<ServiceSettingsPage> {
         ],
       ),
     );
+
+    Widget switchRow(
+      String name,
+      bool value,
+      ValueChanged<bool>? onChanged,
+    ) => Padding(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(name, style: TextStyle(fontSize: 15, color: ink)),
+          ),
+          CupertinoSwitch(value: value, onChanged: onChanged),
+        ],
+      ),
+    );
+
+    Widget actionRow(
+      String label,
+      VoidCallback? onPressed, {
+      bool destructive = false,
+      IconData? trailing,
+      String? value,
+    }) => CupertinoButton(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      minimumSize: const Size(0, 48),
+      alignment: AlignmentDirectional.centerStart,
+      onPressed: onPressed,
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 15,
+                color: onPressed == null
+                    ? tertiary
+                    : destructive
+                    ? PebbleColors.danger
+                    : ink,
+              ),
+            ),
+          ),
+          if (value != null) ...[
+            Text(
+              value,
+              style: TextStyle(fontSize: 14, color: secondary),
+            ),
+            const SizedBox(width: 6),
+          ],
+          Icon(
+            trailing ?? CupertinoIcons.chevron_forward,
+            size: 15,
+            color: tertiary,
+          ),
+        ],
+      ),
+    );
+
     return PopScope(
       canPop: _allowPop,
       onPopInvokedWithResult: (didPop, _) {
@@ -441,7 +559,7 @@ class _ServiceSettingsPageState extends State<ServiceSettingsPage> {
             padding: EdgeInsets.zero,
             child: Text(
               _zh ? '保存' : 'Save',
-              style: TextStyle(fontWeight: FontWeight.w600),
+              style: const TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
         ),
@@ -450,130 +568,190 @@ class _ServiceSettingsPageState extends State<ServiceSettingsPage> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 680),
               child: ListView(
-                padding: const EdgeInsets.all(20),
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
                 children: [
                   if (_invalid)
-                    Text(
-                      _zh ? '编辑权限已失效，敏感输入已清空。请关闭。' : 'Editing access ended. Sensitive input was cleared. Close this page.',
+                    footnote(
+                      _zh
+                          ? '编辑权限已失效，敏感输入已清空。请关闭。'
+                          : 'Editing access ended. Sensitive input was cleared. Close this page.',
                     ),
-                  if (_busy) const Center(child: CupertinoActivityIndicator()),
+                  if (_busy)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 24),
+                      child: Center(child: CupertinoActivityIndicator()),
+                    ),
                   if (_saved == null && !_busy && !_invalid)
-                    CupertinoButton(
-                      onPressed: _load,
-                      child: Text(_zh ? '重试读取' : 'Retry loading'),
-                    ),
+                    card([
+                      actionRow(
+                        _zh ? '重试读取' : 'Retry loading',
+                        _load,
+                        trailing: CupertinoIcons.arrow_clockwise,
+                      ),
+                    ]),
                   if (_saved != null && !_invalid) ...[
-                    Text(
-                      _zh ? '密钥仅保存在加密资料库中。每次发送文本前仍需确认。更改服务地址或类型会清空密钥，需重新输入。' : 'Keys are stored only in the encrypted profile. Text actions still require confirmation. Changing endpoint or provider clears the key for re-entry.',
-                    ),
-                    CupertinoButton(
-                      onPressed: _ready ? _chooseProvider : null,
-                      child: Text(_provider),
-                    ),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(_zh ? '启用此服务' : 'Enable this service'),
+                    groupTitle(_zh ? '服务' : 'Service'),
+                    card([
+                      actionRow(
+                        _zh ? '服务类型' : 'Provider',
+                        _ready ? _chooseProvider : null,
+                        value: _provider,
+                      ),
+                      switchRow(
+                        _zh ? '启用此服务' : 'Enable this service',
+                        _enabled,
+                        _ready
+                            ? (value) => setState(() => _enabled = value)
+                            : null,
+                      ),
+                      if (_provider != 'deepl')
+                        fieldRow(
+                          _zh
+                              ? '服务地址（远程需 HTTPS）'
+                              : 'Endpoint (HTTPS for remote services)',
+                          _endpoint,
+                          endpoint: true,
                         ),
-                        CupertinoSwitch(
-                          value: _enabled,
-                          onChanged: _ready
-                              ? (value) => setState(() => _enabled = value)
+                      if (_provider != 'deeplx')
+                        fieldRow(
+                          _zh ? 'API 密钥' : 'API key',
+                          _key,
+                          secret: true,
+                        ),
+                      if (_isLlm || _provider == 'generic')
+                        fieldRow(_zh ? '模型' : 'Model', _model),
+                      if (_isLlm)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  _zh ? '接口' : 'API',
+                                  style: TextStyle(fontSize: 15, color: ink),
+                                ),
+                              ),
+                              CupertinoSlidingSegmentedControl<String>(
+                                groupValue: _mode,
+                                children: const {
+                                  'completions': Text('Completions'),
+                                  'responses': Text('Responses'),
+                                },
+                                disabledChildren: _ready
+                                    ? const {}
+                                    : const {'completions', 'responses'},
+                                onValueChanged: (value) {
+                                  if (_ready && value != null) {
+                                    setState(() => _mode = value);
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (_provider == 'deepl')
+                        switchRow(
+                          _zh ? 'DeepL 免费 API' : 'DeepL free API',
+                          _free,
+                          _ready
+                              ? (value) => setState(() => _free = value)
                               : null,
                         ),
+                      if (_provider == 'generic')
+                        fieldRow(
+                          _zh ? '提示词字段名' : 'Prompt field name',
+                          _prompt,
+                        ),
+                      if (_provider == 'generic_api') ...[
+                        fieldRow(
+                          _zh ? '源语言字段名' : 'Source language field',
+                          _sourceParam,
+                        ),
+                        fieldRow(
+                          _zh ? '目标语言字段名' : 'Target language field',
+                          _targetParam,
+                        ),
+                        fieldRow(_zh ? '文本字段名' : 'Text field', _textParam),
                       ],
+                      if (_provider == 'generic' ||
+                          _provider == 'generic_api')
+                        fieldRow(
+                          _zh ? '结果 JSON 路径' : 'Result JSON path',
+                          _resultPath,
+                        ),
+                    ]),
+                    footnote(
+                      _zh
+                          ? '密钥仅保存在加密资料库中。每次发送文本前仍需确认。更改服务地址或类型会清空密钥，需重新输入。'
+                          : 'Keys are stored only in the encrypted profile. Text actions still require confirmation. Changing endpoint or provider clears the key for re-entry.',
                     ),
-                    if (_provider != 'deepl')
-                      field(
-                        _zh
-                            ? '服务地址（远程需 HTTPS）'
-                            : 'Endpoint (HTTPS for remote services)',
-                        _endpoint,
-                        endpoint: true,
-                      ),
-                    if (_provider != 'deeplx')
-                      field(_zh ? 'API 密钥' : 'API key', _key, secret: true),
-                    if (_isLlm || _provider == 'generic')
-                      field(_zh ? '模型' : 'Model', _model),
-                    if (_isLlm)
-                      CupertinoSlidingSegmentedControl<String>(
-                        groupValue: _mode,
-                        children: const {
-                          'completions': Text('Completions'),
-                          'responses': Text('Responses'),
-                        },
-                        disabledChildren: _ready
-                            ? const {}
-                            : const {'completions', 'responses'},
-                        onValueChanged: (value) {
-                          if (_ready && value != null) {
-                            setState(() => _mode = value);
-                          }
-                        },
-                      ),
-                    if (_provider == 'deepl')
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              _zh ? 'DeepL 免费 API' : 'DeepL free API',
-                            ),
-                          ),
-                          CupertinoSwitch(
-                            value: _free,
-                            onChanged: _ready
-                                ? (value) => setState(() => _free = value)
-                                : null,
-                          ),
-                        ],
-                      ),
-                    if (_provider == 'generic')
-                      field(_zh ? '提示词字段名' : 'Prompt field name', _prompt),
-                    if (_provider == 'generic_api') ...[
-                      field(
-                        _zh ? '源语言字段名' : 'Source language field',
-                        _sourceParam,
-                      ),
-                      field(
-                        _zh ? '目标语言字段名' : 'Target language field',
-                        _targetParam,
-                      ),
-                      field(_zh ? '文本字段名' : 'Text field', _textParam),
-                    ],
-                    if (_provider == 'generic' || _provider == 'generic_api')
-                      field(
-                        _zh ? '结果 JSON 路径' : 'Result JSON path',
-                        _resultPath,
-                      ),
-                    CupertinoButton(
-                      onPressed: _ready ? () => _network() : null,
-                      child: Text(
+                    groupTitle(_zh ? '操作' : 'Actions'),
+                    card([
+                      actionRow(
                         _zh
                             ? '测试当前输入（不保存）'
                             : 'Test current input (without saving)',
+                        _ready ? () => _network() : null,
+                        trailing: CupertinoIcons.bolt,
                       ),
-                    ),
-                    if (_canListModels)
-                      CupertinoButton(
-                        onPressed: _ready ? () => _network(models: true) : null,
-                        child: Text(_zh ? '获取模型列表' : 'Load available models'),
+                      if (_canListModels)
+                        actionRow(
+                          _zh ? '获取模型列表' : 'Load available models',
+                          _ready ? () => _network(models: true) : null,
+                          trailing: CupertinoIcons.arrow_down_circle,
+                        ),
+                    ]),
+                    if (_models.isNotEmpty) ...[
+                      groupTitle(_zh ? '可用模型' : 'Available models'),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final model in _models.take(500))
+                            CupertinoButton(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 7,
+                              ),
+                              minimumSize: const Size(0, 0),
+                              borderRadius: BorderRadius.circular(
+                                PebbleRadius.pill,
+                              ),
+                              color: PebbleColors.sunken.resolveFrom(context),
+                              onPressed: _ready
+                                  ? () => setState(() => _model.text = model)
+                                  : null,
+                              child: Text(
+                                model,
+                                style: TextStyle(fontSize: 13, color: ink),
+                              ),
+                            ),
+                        ],
                       ),
-                    for (final model in _models.take(500))
-                      CupertinoButton(
-                        onPressed: _ready
-                            ? () => setState(() => _model.text = model)
-                            : null,
-                        child: Text(model),
+                    ],
+                    groupTitle(_zh ? '危险操作' : 'Danger zone'),
+                    card([
+                      actionRow(
+                        _zh
+                            ? '删除此服务配置'
+                            : 'Delete this service configuration',
+                        _ready ? _delete : null,
+                        destructive: true,
+                        trailing: CupertinoIcons.trash,
                       ),
-                    CupertinoButton(
-                      onPressed: _ready ? _delete : null,
-                      child: Text(
-                        _zh ? '删除此服务配置' : 'Delete this service configuration',
-                      ),
-                    ),
+                    ]),
                   ],
                   if (_status != null)
-                    Semantics(liveRegion: true, child: Text(_status!)),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 16),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          _status!,
+                          style: TextStyle(fontSize: 13, color: secondary),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),

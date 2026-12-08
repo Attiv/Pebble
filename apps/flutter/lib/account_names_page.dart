@@ -15,6 +15,7 @@ import 'account_smtp_editor.dart';
 import 'manual_account_page.dart';
 import 'oauth_account_page.dart';
 import 'profile_accounts.dart';
+import 'pebble_form.dart';
 import 'rust_api.dart';
 
 class AccountNamesPage extends StatefulWidget {
@@ -815,15 +816,9 @@ class _AccountNameEditorState extends State<_AccountNameEditor> {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Semantics(
-                            header: true,
-                            child: Text(
-                              zh ? '账户名称与标签' : 'Account names',
-                              style: CupertinoTheme.of(context)
-                                  .textTheme
-                                  .navTitleTextStyle,
-                            ),
-                          ),
+                          PebbleFormTitle(
+  zh ? '账户名称与标签' : 'Account names',
+),
                           const SizedBox(height: 16),
                           Text(
                             _account.email,
@@ -834,31 +829,23 @@ class _AccountNameEditorState extends State<_AccountNameEditor> {
                             Text(
                               zh ? '原账户已不可用，请关闭后重新打开。' : 'The original account is unavailable. Close and reopen this page.',
                             ),
-                          Text(zh ? '发件名称' : 'Sender name'),
-                          const SizedBox(height: 8),
-                          Semantics(
-                            label: zh ? '发件名称' : 'Sender name',
-                            child: CupertinoTextField(
-                              key: const ValueKey('account-sender-name'),
-                              controller: _name,
-                              enabled: current && !_working,
-                              padding: const EdgeInsets.all(12),
-                              onChanged: (_) => setState(() {}),
-                            ),
-                          ),
+
+                          PebbleFormField(
+  fieldKey: const ValueKey('account-sender-name'),
+  controller: _name,
+  label: zh ? '发件名称' : 'Sender name',
+  enabled: current && !_working,
+  onChanged: (_) => setState(() {}),
+),
                           const SizedBox(height: 20),
                           Text(zh ? '账户标签' : 'Account label'),
-                          const SizedBox(height: 8),
-                          Semantics(
-                            label: zh ? '账户标签' : 'Account label',
-                            child: CupertinoTextField(
-                              key: const ValueKey('account-label'),
-                              controller: _label,
-                              enabled: current && !_working,
-                              padding: const EdgeInsets.all(12),
-                              onChanged: (_) => setState(() {}),
-                            ),
-                          ),
+                          PebbleFormField(
+  fieldKey: const ValueKey('account-label'),
+  controller: _label,
+  label: zh ? '账户标签' : 'Account label',
+  enabled: current && !_working,
+  onChanged: (_) => setState(() {}),
+),
                           const SizedBox(height: 8),
                           Text(
                             zh ? '最多 120 个字符；留空可清除标签。' : 'Up to 120 characters. Leave empty to clear the label.',

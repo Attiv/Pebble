@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'mail_actions.dart';
+import 'pebble_form.dart';
+import 'pebble_tokens.dart';
 import 'rust_api.dart';
 
 class RecipientPicker extends StatefulWidget {
@@ -145,92 +147,142 @@ class _RecipientPickerState extends State<RecipientPicker> {
   }
 
   @override
-  Widget build(BuildContext context) => CupertinoPageScaffold(
-    navigationBar: CupertinoNavigationBar(
-      middle: Text(_zh ? '选择收件人' : 'Choose recipient'),
-    ),
-    child: SafeArea(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 680),
-          child: ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              CupertinoSearchTextField(
-                key: const ValueKey('recipient-query'),
-                controller: _query,
-                onChanged: _search,
-                enabled: _current && !_hiding,
-                placeholder: _zh
-                    ? '搜索联系人或近期地址'
-                    : 'Search contacts or recent addresses',
-              ),
-              const SizedBox(height: 16),
-              if (_invalid)
-                Text(
-                  _zh
-                      ? '编辑权限已失效，请返回后重试。'
-                      : 'Editing access ended. Go back and retry.',
-                )
-              else if (_loading || _hiding)
-                const Center(child: CupertinoActivityIndicator()),
-              if (_failed && !_invalid) ...[
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    _zh
-                        ? '无法加载或更新建议，请重试。'
-                        : 'Suggestions could not be loaded or updated. Retry.',
-                  ),
-                ),
-                CupertinoButton(
-                  onPressed: _loading || _hiding
-                      ? null
-                      : () => _load(++_revision),
-                  child: Text(_zh ? '重试' : 'Retry'),
-                ),
-              ],
-              if (!_loading && !_failed && !_invalid && _suggestions.isEmpty)
-                Text(
-                  _zh
-                      ? '暂无匹配地址，可返回手动输入。'
-                      : 'No matching addresses. Go back to enter one manually.',
-                ),
-              for (final suggestion in _suggestions)
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    CupertinoListTile(
-                      title: Text(
-                        suggestion.name ?? suggestion.address,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text(
-                        '${suggestion.address} · ${suggestion.isSaved ? (_zh ? '已保存' : 'Saved') : (_zh ? '近期' : 'Recent')}',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      leading: suggestion.isFavorite
-                          ? const Icon(CupertinoIcons.star_fill)
-                          : null,
-                      onTap: _current && !_loading && !_hiding
-                          ? () => _choose(suggestion)
-                          : null,
-                    ),
-                    if (!suggestion.isSaved)
-                      CupertinoButton(
-                        onPressed: _current && !_loading && !_hiding
-                            ? () => _hide(suggestion)
-                            : null,
-                        child: Text(_zh ? '隐藏近期建议' : 'Hide recent suggestion'),
-                      ),
-                  ],
-                ),
-            ],
-          ),
-        ),
+  Widget build(BuildContext context) {
+    final ink = PebbleColors.text.resolveFrom(context);
+    final secondary = PebbleColors.textSecondary.resolveFrom(context);
+    final tertiary = PebbleColors.textTertiary.resolveFrom(context);
+    final busy = _loading || _hiding;
+    return CupertinoPageScaffold(
+      navigationBar: CupertinoNavigationBar(
+        middle: Text(_zh ? '选择收件人' : 'Choose recipient'),
       ),
-    ),
-  );
+      child: PebbleFormBody(
+        children: [
+          CupertinoSearchTextField(
+            key: const ValueKey('recipient-query'),
+            controller: _query,
+            onChanged: _search,
+            enabled: _current && !_hiding,
+            placeholder: _zh
+                ? '搜索联系人或近期地址'
+                : 'Search contacts or recent addresses',
+            backgroundColor: PebbleColors.sunken.resolveFrom(context),
+            borderRadius: BorderRadius.circular(PebbleRadius.control),
+            itemColor: secondary,
+            placeholderStyle: TextStyle(fontSize: 15, color: tertiary),
+            style: TextStyle(fontSize: 15, color: ink),
+          ),
+          if (_invalid)
+            PebbleFormStatus(
+              _zh
+                  ? '编辑权限已失效，请返回后重试。'
+                  : 'Editing access ended. Go back and retry.',
+              error: true,
+            )
+          else if (busy)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Center(child: CupertinoActivityIndicator()),
+            ),
+          if (_failed && !_invalid) ...[
+            PebbleFormStatus(
+              _zh
+                  ? '无法加载或更新建议，请重试。'
+                  : 'Suggestions could not be loaded or updated. Retry.',
+              error: true,
+            ),
+            const SizedBox(height: 12),
+            PebbleFormButton(
+              label: _zh ? '重试' : 'Retry',
+              onPressed: busy ? null : () => _load(++_revision),
+            ),
+          ],
+          if (!_loading && !_failed && !_invalid && _suggestions.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 40),
+              child: Column(
+                children: [
+                  Icon(CupertinoIcons.person_crop_circle, size: 36, color: tertiary),
+                  const SizedBox(height: 10),
+                  Text(
+                    _zh
+                        ? '暂无匹配地址，可返回手动输入。'
+                        : 'No matching addresses. Go back to enter one manually.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 14, color: secondary),
+                  ),
+                ],
+              ),
+            ),
+          if (_suggestions.isNotEmpty)
+            PebbleFormGroup(
+              children: [
+                for (final suggestion in _suggestions)
+                  CupertinoButton(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    minimumSize: const Size(0, 52),
+                    alignment: AlignmentDirectional.centerStart,
+                    onPressed: _current && !busy
+                        ? () => _choose(suggestion)
+                        : null,
+                    child: Row(
+                      children: [
+                        Icon(
+                          suggestion.isFavorite
+                              ? CupertinoIcons.star_fill
+                              : CupertinoIcons.person_crop_circle,
+                          size: 20,
+                          color: suggestion.isFavorite
+                              ? PebbleColors.star
+                              : tertiary,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                suggestion.name ?? suggestion.address,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 15, color: ink),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${suggestion.address} · ${suggestion.isSaved ? (_zh ? '已保存' : 'Saved') : (_zh ? '近期' : 'Recent')}',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: secondary),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (!suggestion.isSaved)
+                          CupertinoButton(
+                            padding: const EdgeInsets.all(8),
+                            minimumSize: const Size(36, 36),
+                            onPressed: _current && !busy
+                                ? () => _hide(suggestion)
+                                : null,
+                            child: Icon(
+                              CupertinoIcons.eye_slash,
+                              size: 17,
+                              color: tertiary,
+                              semanticLabel: _zh
+                                  ? '隐藏近期建议'
+                                  : 'Hide recent suggestion',
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
 }

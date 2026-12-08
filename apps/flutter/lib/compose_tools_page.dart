@@ -8,6 +8,7 @@ import 'compose_body_editor.dart';
 import 'document_files.dart';
 import 'legacy_compose_preferences.dart';
 import 'mail_actions.dart';
+import 'pebble_form.dart';
 import 'rust_api.dart';
 
 typedef ComposeToolSelection = ({
@@ -506,17 +507,14 @@ class _ComposeToolsPageState extends State<ComposeToolsPage> {
                   label(_zh ? '将当前邮件保存为模板' : 'Save this message as a template'),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: Semantics(
-                      label: _zh ? '模板名称' : 'Template name',
-                      child: CupertinoTextField(
-                        key: const ValueKey('email-template-name'),
-                        controller: _name,
-                        enabled: _ready,
-                        maxLength: 256,
-                        padding: const EdgeInsets.all(12),
-                        onChanged: (_) => setState(() => _status = null),
-                      ),
-                    ),
+                    child: PebbleFormField(
+  fieldKey: const ValueKey('email-template-name'),
+  controller: _name,
+  label: _zh ? '模板名称' : 'Template name',
+  enabled: _ready,
+  maxLength: 256,
+  onChanged: (_) => setState(() => _status = null),
+),
                   ),
                   label(
                     _invalid

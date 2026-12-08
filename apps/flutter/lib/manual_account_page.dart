@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
 import 'mail_actions.dart';
+import 'pebble_form.dart';
 import 'rust_api.dart';
 
 class ManualAccountPage extends StatefulWidget {
@@ -344,24 +345,17 @@ class _ManualAccountPageState extends State<ManualAccountPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(label),
-          const SizedBox(height: 7),
-          Semantics(
-            label: label,
-            child: CupertinoTextField(
-              key: ValueKey('manual-account-$key'),
-              controller: controller,
-              enabled: _current && !_working,
-              placeholder: hint,
-              keyboardType: keyboardType,
-              obscureText: secret,
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              padding: const EdgeInsets.all(12),
-              onChanged: (_) => _changed(),
-            ),
-          ),
+
+          PebbleFormField(
+  fieldKey: ValueKey('manual-account-$key'),
+  controller: controller,
+  label: label,
+  placeholder: hint,
+  secret: secret,
+  enabled: _current && !_working,
+  keyboardType: keyboardType,
+  onChanged: (_) => _changed(),
+),
         ],
       ),
     );

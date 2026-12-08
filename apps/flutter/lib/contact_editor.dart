@@ -4,6 +4,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
 import 'mail_actions.dart';
+import 'pebble_form.dart';
 import 'rust_api.dart';
 
 class _EmailDraft {
@@ -307,23 +308,17 @@ class _ContactEditorState extends State<ContactEditor> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(label),
-          const SizedBox(height: 8),
-          Semantics(
-            label: label,
-            child: CupertinoTextField(
-              key: ValueKey(key),
-              controller: controller,
-              enabled: _ready,
-              padding: const EdgeInsets.all(12),
-              minLines: multiline ? 3 : 1,
-              maxLines: multiline ? null : 1,
-              keyboardType: multiline
+
+          PebbleFormField(
+  fieldKey: ValueKey(key),
+  controller: controller,
+  label: label,
+  enabled: _ready,
+  keyboardType: multiline
                   ? TextInputType.multiline
                   : TextInputType.text,
-              onChanged: (_) => setState(() => _error = null),
-            ),
-          ),
+  onChanged: (_) => setState(() => _error = null),
+),
         ],
       ),
     );
@@ -384,20 +379,14 @@ class _ContactEditorState extends State<ContactEditor> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Semantics(
-                              label:
-                                  '${_zh ? '邮箱地址' : 'Email address'} ${index + 1}',
-                              child: CupertinoTextField(
-                                key: ValueKey('contact-email-$index'),
-                                controller: _emails[index].address,
-                                enabled: _ready,
-                                keyboardType: TextInputType.emailAddress,
-                                autocorrect: false,
-                                enableSuggestions: false,
-                                padding: const EdgeInsets.all(12),
-                                onChanged: (_) => setState(() => _error = null),
-                              ),
-                            ),
+                            PebbleFormField(
+  fieldKey: ValueKey('contact-email-$index'),
+  controller: _emails[index].address,
+  label: '${_zh ? '邮箱地址' : 'Email address'} ${index + 1}',
+  enabled: _ready,
+  keyboardType: TextInputType.emailAddress,
+  onChanged: (_) => setState(() => _error = null),
+),
                             Wrap(
                               alignment: WrapAlignment.spaceBetween,
                               children: [

@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
 import 'mail_actions.dart';
+import 'pebble_form.dart';
 import 'rust_api.dart';
 
 class AccountXoauth2Editor extends StatefulWidget {
@@ -190,31 +191,15 @@ class _AccountXoauth2EditorState extends State<AccountXoauth2Editor> {
     String key,
     TextEditingController controller, {
     bool secret = false,
-  }) => Padding(
-    padding: const EdgeInsets.only(top: 16),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(label),
-        const SizedBox(height: 8),
-        Semantics(
-          label: label,
-          child: CupertinoTextField(
-            key: ValueKey(key),
-            controller: controller,
-            enabled: !_saving,
-            obscureText: secret,
-            enableIMEPersonalizedLearning: false,
-            autocorrect: false,
-            enableSuggestions: false,
-            textDirection: TextDirection.ltr,
-            maxLength: secret ? 65536 : 512,
-            padding: const EdgeInsets.all(12),
-            onChanged: (_) => setState(() => _invalid = false),
-          ),
-        ),
-      ],
-    ),
+  }) => PebbleFormField(
+    fieldKey: ValueKey(key),
+    label: label,
+    controller: controller,
+    secret: secret,
+    enabled: !_saving,
+    maxLength: secret ? 65536 : 512,
+    textDirection: TextDirection.ltr,
+    onChanged: (_) => setState(() => _invalid = false),
   );
 
   @override
@@ -252,20 +237,9 @@ class _AccountXoauth2EditorState extends State<AccountXoauth2Editor> {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Semantics(
-                            header: true,
-                            child: Text(
-                              zh ? 'IMAP XOAUTH2' : 'IMAP XOAUTH2',
-                              style: CupertinoTheme.of(context)
-                                  .textTheme
-                                  .navTitleTextStyle,
-                            ),
-                          ),
+                          const PebbleFormTitle('IMAP XOAUTH2'),
                           const SizedBox(height: 16),
-                          Text(
-                            widget.account.email,
-                            textDirection: TextDirection.ltr,
-                          ),
+                          PebbleFormNote(widget.account.email),
                           const SizedBox(height: 16),
                           if (!current)
                             Text(
@@ -303,31 +277,35 @@ class _AccountXoauth2EditorState extends State<AccountXoauth2Editor> {
                                   ? '已存刷新令牌：${_initial!.hasRefreshToken ? '有' : '无'}；已存客户端密钥：${_initial!.hasClientSecret ? '有' : '无'}'
                                   : 'Refresh token stored: ${_initial!.hasRefreshToken ? 'yes' : 'no'}; client secret stored: ${_initial!.hasClientSecret ? 'yes' : 'no'}',
                             ),
-                            _field(
-                              zh ? '租户 ID（或 common）' : 'Tenant ID (or common)',
-                              'xoauth2-tenant',
-                              _tenant,
-                            ),
-                            _field(
-                              zh ? '应用程序（客户端）ID' : 'Application (client) ID',
-                              'xoauth2-client',
-                              _client,
-                            ),
-                            _field(
-                              zh
-                                  ? '客户端密钥（留空保留已存值）'
-                                  : 'Client secret (blank keeps saved value)',
-                              'xoauth2-secret',
-                              _secret,
-                              secret: true,
-                            ),
-                            _field(
-                              zh
-                                  ? '刷新令牌（留空保留已存值）'
-                                  : 'Refresh token (blank keeps saved value)',
-                              'xoauth2-refresh',
-                              _refresh,
-                              secret: true,
+                            PebbleFormGroup(
+                              children: [
+                                _field(
+                                  zh ? '租户 ID（或 common）' : 'Tenant ID (or common)',
+                                  'xoauth2-tenant',
+                                  _tenant,
+                                ),
+                                _field(
+                                  zh ? '应用程序（客户端）ID' : 'Application (client) ID',
+                                  'xoauth2-client',
+                                  _client,
+                                ),
+                                _field(
+                                  zh
+                                      ? '客户端密钥（留空保留已存值）'
+                                      : 'Client secret (blank keeps saved value)',
+                                  'xoauth2-secret',
+                                  _secret,
+                                  secret: true,
+                                ),
+                                _field(
+                                  zh
+                                      ? '刷新令牌（留空保留已存值）'
+                                      : 'Refresh token (blank keeps saved value)',
+                                  'xoauth2-refresh',
+                                  _refresh,
+                                  secret: true,
+                                ),
+                              ],
                             ),
                             const SizedBox(height: 16),
                             Text(

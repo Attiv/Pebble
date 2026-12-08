@@ -5,6 +5,7 @@ import 'package:flutter/material.dart' show SelectableText;
 import 'package:flutter/foundation.dart';
 
 import 'mail_actions.dart';
+import 'pebble_form.dart';
 import 'rust_api.dart';
 
 class AccountIncomingEditor extends StatefulWidget {
@@ -258,24 +259,17 @@ class _AccountIncomingEditorState extends State<AccountIncomingEditor> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(label),
-        const SizedBox(height: 8),
-        Semantics(
-          label: label,
-          child: CupertinoTextField(
-            key: ValueKey(id),
-            controller: controller,
-            enabled: _current && !_working,
-            obscureText: password,
-            autocorrect: false,
-            enableSuggestions: false,
-            enableIMEPersonalizedLearning: false,
-            keyboardType: keyboard,
-            textDirection: TextDirection.ltr,
-            padding: const EdgeInsets.all(12),
-            onChanged: (_) => setState(_resetFeedback),
-          ),
-        ),
+
+        PebbleFormField(
+  fieldKey: ValueKey(id),
+  controller: controller,
+  label: label,
+  secret: password,
+  enabled: _current && !_working,
+  keyboardType: keyboard,
+  textDirection: TextDirection.ltr,
+  onChanged: (_) => setState(_resetFeedback),
+),
       ],
     ),
   );
@@ -312,17 +306,11 @@ class _AccountIncomingEditorState extends State<AccountIncomingEditor> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Semantics(
-                          header: true,
-                          child: Text(
-                            zh
+                        PebbleFormTitle(
+  zh
                                 ? '收信设置（$protocol）'
                                 : 'Incoming settings ($protocol)',
-                            style: CupertinoTheme.of(context)
-                                .textTheme
-                                .navTitleTextStyle,
-                          ),
-                        ),
+),
                         const SizedBox(height: 16),
                         if (!_current)
                           Text(

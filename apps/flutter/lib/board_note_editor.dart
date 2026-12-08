@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'pebble_form.dart';
 import 'mail_actions.dart';
 import 'board_note_import.dart';
 
@@ -385,15 +386,9 @@ class _BoardNoteEditorState extends State<BoardNoteEditor> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Semantics(
-                        header: true,
-                        child: Text(
-                          zh ? '看板备注' : 'Board note',
-                          style: CupertinoTheme.of(context)
-                              .textTheme
-                              .navTitleTextStyle,
-                        ),
-                      ),
+                      PebbleFormTitle(
+  zh ? '看板备注' : 'Board note',
+),
                       const SizedBox(height: 16),
                       if (!current)
                         Text(
@@ -427,28 +422,22 @@ class _BoardNoteEditorState extends State<BoardNoteEditor> {
                             child: Text(zh ? '重试' : 'Retry'),
                           ),
                         ] else if (_initial != null) ...[
-                          Semantics(
-                            label: zh ? '备注内容' : 'Note text',
-                            child: CupertinoTextField(
-                              key: const ValueKey('board-note-text'),
-                              controller: _note,
-                              enabled:
-                                  !_saving &&
+                          PebbleFormField(
+  fieldKey: const ValueKey('board-note-text'),
+  controller: _note,
+  label: zh ? '备注内容' : 'Note text',
+  enabled: !_saving &&
                                   !_confirming &&
                                   !_pasting &&
                                   !_importing,
-                              minLines: 4,
-                              maxLines: 12,
-                              keyboardType: TextInputType.multiline,
-                              textInputAction: TextInputAction.newline,
-                              autocorrect: false,
-                              enableSuggestions: false,
-                              onChanged: (_) => setState(() {
+  keyboardType: TextInputType.multiline,
+  minLines: 4,
+  maxLines: 12,
+  onChanged: (_) => setState(() {
                                 _saveError = false;
                                 _importStatus = null;
                               }),
-                            ),
-                          ),
+),
                           const SizedBox(height: 12),
                           Text(
                             zh ? '先在邮件正文中选择并复制文字，再在这里追加。原备注会保留；只有点击时才读取剪贴板。' : 'Select and copy text in the email, then append it here. Existing notes are kept; the clipboard is read only when tapped.',

@@ -4,6 +4,7 @@ import 'package:file_selector/file_selector.dart' show XTypeGroup;
 import 'document_files.dart';
 import 'mail_actions.dart';
 import 'profile_editing_consent.dart';
+import 'pebble_form.dart';
 import 'rust_api.dart';
 
 class BackupPage extends StatefulWidget {
@@ -558,13 +559,9 @@ class _BackupPageState extends State<BackupPage> {
 
   Widget _heading(String title) => Padding(
     padding: const EdgeInsets.only(top: 24, bottom: 12),
-    child: Semantics(
-      header: true,
-      child: Text(
-        title,
-        style: CupertinoTheme.of(context).textTheme.navTitleTextStyle,
-      ),
-    ),
+    child: PebbleFormTitle(
+  title,
+),
   );
   Widget _field(
     String label,
@@ -577,26 +574,19 @@ class _BackupPageState extends State<BackupPage> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(label),
-        const SizedBox(height: 8),
-        Semantics(
-          label: label,
-          child: CupertinoTextField(
-            key: ValueKey(key),
-            controller: controller,
-            enabled: _ready,
-            obscureText: secret,
-            autocorrect: false,
-            enableSuggestions: false,
-            enableIMEPersonalizedLearning: false,
-            maxLength: secret ? 65536 : 4096,
-            textDirection: TextDirection.ltr,
-            padding: const EdgeInsets.all(12),
-            onChanged: connection
+
+        PebbleFormField(
+  fieldKey: ValueKey(key),
+  controller: controller,
+  label: label,
+  secret: secret,
+  enabled: _ready,
+  maxLength: secret ? 65536 : 4096,
+  textDirection: TextDirection.ltr,
+  onChanged: connection
                 ? _connectionChanged
                 : (_) => setState(() => _status = null),
-          ),
-        ),
+),
       ],
     ),
   );

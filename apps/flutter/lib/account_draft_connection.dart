@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
+import 'pebble_form.dart';
 import 'rust_api.dart';
 
 enum DraftFormProtocol { imap, pop3, smtp }
@@ -134,25 +135,17 @@ class _AccountDraftConnectionState extends State<AccountDraftConnection> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(label),
-          const SizedBox(height: 8),
-          Semantics(
-            label: label,
-            child: CupertinoTextField(
-              key: ValueKey('draft-$key'),
-              controller: controller,
-              placeholder: hint,
-              placeholderStyle: TextStyle(color: ink.withValues(alpha: .72)),
-              keyboardType: input,
-              enabled: !_checking,
-              obscureText: secret,
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              padding: const EdgeInsets.all(12),
-              onChanged: (_) => setState(_clearResult),
-            ),
-          ),
+
+          PebbleFormField(
+  fieldKey: ValueKey('draft-$key'),
+  controller: controller,
+  label: label,
+  placeholder: hint,
+  secret: secret,
+  enabled: !_checking,
+  keyboardType: input,
+  onChanged: (_) => setState(_clearResult),
+),
         ],
       ),
     );
@@ -179,21 +172,15 @@ class _AccountDraftConnectionState extends State<AccountDraftConnection> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Semantics(
-                          header: true,
-                          child: Text(
-                            _smtp
+                        PebbleFormTitle(
+  _smtp
                                 ? (zh
                                       ? '检测草稿发信设置'
                                       : 'Check draft SMTP settings')
                                 : (zh
                                       ? '检测草稿收信设置'
                                       : 'Check draft incoming settings'),
-                            style: CupertinoTheme.of(context)
-                                .textTheme
-                                .navTitleTextStyle,
-                          ),
-                        ),
+),
                         const SizedBox(height: 16),
                         if (!_current)
                           Text(

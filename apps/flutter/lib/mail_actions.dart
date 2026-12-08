@@ -732,6 +732,8 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
         unawaited(desktopBackgroundMode.setTrayAttention(false));
       }
       if (_notificationsEnabled) unawaited(refreshNotificationStatus());
+      // 回到前台时按已存未读数刷新角标。
+      unawaited(refreshBadge());
     }
   }
 
@@ -1371,6 +1373,8 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
       }
       if (autoStartSync) {
         unawaited(_restoreNotificationsPreference(generation, directory));
+        // 角标不等同步完成：先按资料库里已存的未读数刷新一次。
+        unawaited(refreshBadge());
       }
       final state = WidgetsBinding.instance.lifecycleState;
       if (backgroundEditingSupported &&
@@ -3830,6 +3834,30 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// 直接从资料库读未读数刷新应用角标（2026-12-08）。
+  ///
+  /// 之前角标只在同步完成或邮件状态变更后更新，启动时若同步还没跑完，
+  /// Dock/启动台角标会一直是空的。
+  Future<void> refreshBadge() async {
+    if (!_native || _disposed) return;
+    final directory = _directory;
+    if (directory == null || !authorized) return;
+    try {
+      final counts = await loadProfileUnreadCounts(
+        directory: directory,
+        accountId: null,
+      );
+      if (_disposed || directory != _directory) return;
+      var total = 0;
+      for (final value in counts.accounts.values) {
+        total += value;
+      }
+      await _badge(total);
+    } catch (_) {
+      // 角标失败不能影响邮件读写。
+    }
+  }
+
   Future<void> _badge(int count) async {
     if (!_native || _disposed) return;
     try {
@@ -3846,7 +3874,10 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
     final preferences = modePreferences;
     if (preferences == null) return;
     try {
-      final enabled = await preferences.loadNotificationsEnabled(directory);
+      // 从未做过选择时默认开启（2026-12-08）：新邮件要能收到通知；
+      // 用户在设置里关掉后偏好会落盘，之后尊重该选择。
+      final stored = await preferences.loadNotificationsPreference(directory);
+      final enabled = stored ?? true;
       if (!enabled || _disposed || generation != _generation || !authorized) {
         return;
       }

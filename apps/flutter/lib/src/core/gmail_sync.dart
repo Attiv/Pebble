@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'pebble_log.dart';
+
 import 'gmail_provider.dart';
 import 'models.dart';
 import 'store_write.dart';
@@ -223,8 +225,9 @@ class GmailSyncWorker {
       final (newToken, newExpiresAt) = await refresher();
       provider.setAccessToken(newToken);
       _tokenExpiresAt = newExpiresAt ?? now + 3600;
-    } catch (e) {
+    } catch (e, stack) {
       _emitError('auth', 'Token refresh failed: $e');
+      logPebbleError('gmail token refresh failed for account $accountId', e, stack);
       throw GmailException('Token refresh failed: $e');
     }
   }

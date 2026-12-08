@@ -72,6 +72,61 @@ String? dotenvLookup(String contents, String key) {
   return null;
 }
 
+String? _dotenvCache;
+bool _dotenvLoaded = false;
+
+/// 读取本地 `.env`（2026-12-08）。
+///
+/// Flutter 端没有 Tauri `build.rs` 的编译期烘焙，OAuth 客户端配置只能来自
+/// 进程环境变量或本地 `.env`。此前 `dotenvContents` 从未被传入，从 Finder
+/// 启动时 Gmail / Outlook 的 client_id 缺失，token 刷新与同步直接失败。
+///
+/// 搜索顺序：`PEBBLE_DOTENV` 指定的文件 → [extraDirectories] → `~/.pebble/.env`
+/// → macOS 应用支持目录 → 当前目录及其上级 → 可执行文件目录及其上级。
+String? loadOAuthDotenv({List<String> extraDirectories = const []}) {
+  if (_dotenvLoaded) return _dotenvCache;
+  _dotenvLoaded = true;
+  final candidates = <String>[];
+  final explicit = Platform.environment['PEBBLE_DOTENV']?.trim();
+  if (explicit != null && explicit.isNotEmpty) candidates.add(explicit);
+  for (final dir in extraDirectories) {
+    if (dir.trim().isEmpty) continue;
+    candidates.add('$dir${Platform.pathSeparator}.env');
+  }
+  final home = Platform.environment['HOME'] ?? '';
+  if (home.isNotEmpty) {
+    candidates.add('$home${Platform.pathSeparator}.pebble${Platform.pathSeparator}.env');
+    candidates.add(
+      '$home${Platform.pathSeparator}Library${Platform.pathSeparator}'
+      'Application Support${Platform.pathSeparator}com.qingj01.pebble'
+      '${Platform.pathSeparator}.env',
+    );
+  }
+  for (final start in <String>[
+    Directory.current.path,
+    File(Platform.resolvedExecutable).parent.path,
+  ]) {
+    var dir = start;
+    for (var depth = 0; depth < 5; depth++) {
+      candidates.add('$dir${Platform.pathSeparator}.env');
+      final parent = Directory(dir).parent.path;
+      if (parent == dir) break;
+      dir = parent;
+    }
+  }
+  for (final path in candidates) {
+    try {
+      final file = File(path);
+      if (!file.existsSync()) continue;
+      final contents = file.readAsStringSync();
+      if (contents.trim().isEmpty) continue;
+      _dotenvCache = contents;
+      return _dotenvCache;
+    } catch (_) {}
+  }
+  return null;
+}
+
 String _oauthConfigValue(String key, String? dotenvContents, String placeholder) {
   final env = Platform.environment[key];
   if (!isOAuthPlaceholder(env)) return env!;

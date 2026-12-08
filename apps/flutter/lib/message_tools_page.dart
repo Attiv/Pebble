@@ -4,6 +4,8 @@ import 'mail_actions.dart';
 import 'profile_editing_consent.dart';
 import 'rust_api.dart';
 import 'assistant_page.dart';
+import 'pebble_form.dart';
+import 'pebble_tokens.dart';
 
 class MessageToolsPage extends StatefulWidget {
   const MessageToolsPage({
@@ -268,185 +270,232 @@ class _MessageToolsPageState extends State<MessageToolsPage> {
     final names =
         state?.labels.map((label) => label.name).toSet() ?? <String>{};
     final now = DateTime.now();
+    final ink = PebbleColors.text.resolveFrom(context);
+    final secondary = PebbleColors.textSecondary.resolveFrom(context);
+    final tertiary = PebbleColors.textTertiary.resolveFrom(context);
+    final suggestions = state?.availableLabels
+            .where((label) => !names.contains(label.name))
+            .toList() ??
+        const [];
     return PopScope(
       canPop: !_busy,
       child: CupertinoPageScaffold(
         navigationBar: CupertinoNavigationBar(
           middle: Text(_zh ? '整理邮件' : 'Organize message'),
         ),
-        child: SafeArea(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 680),
-              child: ListView(
-                padding: const EdgeInsets.all(20),
+        child: PebbleFormBody(
+          children: [
+            if (_invalid)
+              PebbleFormStatus(
+                _zh
+                    ? '邮件范围或编辑权限已变更，请返回后重新打开。'
+                    : 'The message or editing access changed. Go back and reopen.',
+                error: true,
+              ),
+            if (_busy)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 20),
+                child: Center(child: CupertinoActivityIndicator()),
+              ),
+            if (_error != null) PebbleFormStatus(_error!, error: true),
+            if (!_busy && !_invalid && (state == null || _error != null)) ...[
+              const SizedBox(height: 12),
+              PebbleFormButton(label: _zh ? '重试' : 'Retry', onPressed: _load),
+            ],
+            if (state != null && !_invalid) ...[
+              PebbleFormGroup(
+                title: _zh ? '智能' : 'Intelligence',
                 children: [
-                  if (_invalid)
-                    Text(
-                      _zh ? '邮件范围或编辑权限已变更，请返回后重新打开。' : 'The message or editing access changed. Go back and reopen.',
-                    ),
-                  if (_busy) const Center(child: CupertinoActivityIndicator()),
-                  if (_error != null)
-                    Semantics(liveRegion: true, child: Text(_error!)),
-                  if (!_busy && !_invalid && (state == null || _error != null))
+                  PebbleFormActionRow(
+                    actionKey: const ValueKey('reader-intelligence'),
+                    label: _zh ? '摘要与双语翻译' : 'Summary and bilingual translation',
+                    icon: CupertinoIcons.sparkles,
+                    onPressed: _ready ? _assistant : null,
+                  ),
+                ],
+              ),
+              PebbleFormGroup(
+                title: _zh ? '本地标签' : 'Local labels',
+                footnote: _zh
+                    ? '标签仅保存在此资料库，不改变服务器文件夹。'
+                    : 'Labels stay in this profile and leave server folders unchanged.',
+                children: [
+                  for (final label in state.labels)
                     CupertinoButton(
-                      onPressed: _load,
-                      child: Text(_zh ? '重试' : 'Retry'),
-                    ),
-                  if (state != null && !_invalid) ...[
-                    CupertinoButton(
-                      key: const ValueKey('reader-intelligence'),
-                      onPressed: _ready ? _assistant : null,
-                      child: Text(
-                        _zh ? '摘要与双语翻译' : 'Summary and bilingual translation',
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
                       ),
-                    ),
-                    Text(
-                      _zh ? '本地标签' : 'Local labels',
-                      style: CupertinoTheme.of(context)
-                          .textTheme
-                          .navTitleTextStyle,
-                    ),
-                    Text(
-                      _zh ? '标签仅保存在此资料库，不改变服务器文件夹。' : 'Labels stay in this profile and leave server folders unchanged.',
-                    ),
-                    for (final label in state.labels)
-                      Row(
+                      minimumSize: const Size(0, 46),
+                      alignment: AlignmentDirectional.centerStart,
+                      onPressed: _ready
+                          ? () => _changeLabel(label.name, false)
+                          : null,
+                      child: Row(
                         children: [
-                          Expanded(child: Text(label.name)),
-                          CupertinoButton(
-                            onPressed: _ready
-                                ? () => _changeLabel(label.name, false)
-                                : null,
-                            child: Text(_zh ? '移除' : 'Remove'),
+                          Icon(
+                            CupertinoIcons.tag,
+                            size: 16,
+                            color: tertiary,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              label.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 15, color: ink),
+                            ),
+                          ),
+                          Text(
+                            _zh ? '移除' : 'Remove',
+                            style: TextStyle(fontSize: 14, color: secondary),
                           ),
                         ],
                       ),
-                    CupertinoTextField(
-                      key: const ValueKey('new-mail-label'),
-                      controller: _label,
-                      enabled: _ready,
-                      placeholder: _zh
-                          ? '新标签（最多 128 字符）'
-                          : 'New label (up to 128 characters)',
-                      maxLength: 128,
                     ),
-                    CupertinoButton(
-                      key: const ValueKey('add-mail-label'),
-                      onPressed: _ready
-                          ? () => _changeLabel(_label.text, true)
-                          : null,
-                      child: Text(_zh ? '添加标签' : 'Add label'),
-                    ),
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        for (final label in state.availableLabels.where(
-                          (label) => !names.contains(label.name),
-                        ))
-                          CupertinoButton(
-                            onPressed: _ready
-                                ? () => _changeLabel(label.name, true)
-                                : null,
-                            child: Text(label.name),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 24),
-                    Text(
-                      _zh ? '稍后提醒' : 'Remind me later',
-                      style: CupertinoTheme.of(context)
-                          .textTheme
-                          .navTitleTextStyle,
-                    ),
-                    Text(
-                      _zh ? '提醒保存在本地；应用运行并允许编辑时会自动恢复到原视图。' : 'Reminders stay local and wake in the original view while the app runs with editing enabled.',
-                    ),
-                    if (state.snoozedUntil != null) ...[
-                      Text(
-                        DateTime.fromMillisecondsSinceEpoch(
-                          state.snoozedUntil! * 1000,
-                        ).toLocal().toString(),
-                      ),
+                  PebbleFormField(
+                    fieldKey: const ValueKey('new-mail-label'),
+                    label: _zh ? '新标签' : 'New label',
+                    placeholder: _zh
+                        ? '最多 128 字符'
+                        : 'Up to 128 characters',
+                    controller: _label,
+                    enabled: _ready,
+                    maxLength: 128,
+                  ),
+                  PebbleFormActionRow(
+                    actionKey: const ValueKey('add-mail-label'),
+                    label: _zh ? '添加标签' : 'Add label',
+                    icon: CupertinoIcons.add_circled,
+                    onPressed: _ready
+                        ? () => _changeLabel(_label.text, true)
+                        : null,
+                  ),
+                ],
+              ),
+              if (suggestions.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 14, 6, 8),
+                  child: Text(
+                    _zh ? '已有标签' : 'Existing labels',
+                    style: TextStyle(fontSize: 12, color: secondary),
+                  ),
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final label in suggestions)
                       CupertinoButton(
-                        key: const ValueKey('wake-message-now'),
-                        onPressed: _ready ? () => _snooze(null) : null,
-                        child: Text(_zh ? '现在恢复' : 'Wake now'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
+                        ),
+                        minimumSize: const Size(0, 0),
+                        borderRadius: BorderRadius.circular(PebbleRadius.pill),
+                        color: PebbleColors.sunken.resolveFrom(context),
+                        onPressed: _ready
+                            ? () => _changeLabel(label.name, true)
+                            : null,
+                        child: Text(
+                          label.name,
+                          style: TextStyle(fontSize: 13, color: ink),
+                        ),
                       ),
-                    ],
-                    CupertinoButton(
-                      onPressed: _ready
-                          ? () => _snooze(now.add(const Duration(hours: 1)))
-                          : null,
-                      child: Text(_zh ? '一小时后' : 'In one hour'),
+                  ],
+                ),
+              ],
+              PebbleFormGroup(
+                title: _zh ? '稍后提醒' : 'Remind me later',
+                footnote: _zh
+                    ? '提醒保存在本地；应用运行并允许编辑时会自动恢复到原视图。'
+                    : 'Reminders stay local and wake in the original view while the app runs with editing enabled.',
+                children: [
+                  if (state.snoozedUntil != null) ...[
+                    PebbleFormActionRow(
+                      actionKey: const ValueKey('wake-message-now'),
+                      label: _zh ? '现在恢复' : 'Wake now',
+                      value: DateTime.fromMillisecondsSinceEpoch(
+                        state.snoozedUntil! * 1000,
+                      ).toLocal().toString(),
+                      icon: CupertinoIcons.alarm,
+                      onPressed: _ready ? () => _snooze(null) : null,
                     ),
-                    CupertinoButton(
-                      onPressed: _ready
-                          ? () => _snooze(
-                              DateTime(now.year, now.month, now.day + 1, 9),
-                            )
-                          : null,
-                      child: Text(_zh ? '明天上午 9 点' : 'Tomorrow at 9 AM'),
-                    ),
-                    CupertinoButton(
-                      onPressed: _ready
-                          ? () => _snooze(
-                              DateTime(now.year, now.month, now.day + 7, 9),
-                            )
-                          : null,
-                      child: Text(_zh ? '一周后上午 9 点' : 'In a week at 9 AM'),
-                    ),
-                    CupertinoButton(
-                      key: const ValueKey('custom-snooze-time'),
-                      onPressed: _ready ? _customTime : null,
-                      child: Text(_zh ? '选择日期与时间' : 'Choose date and time'),
-                    ),
-                    const SizedBox(height: 24),
-                    Text(
-                      _zh ? '发件人信任' : 'Sender trust',
-                      style: CupertinoTheme.of(context)
-                          .textTheme
-                          .navTitleTextStyle,
-                    ),
-                    Text(widget.sender, textDirection: TextDirection.ltr),
-                    Text(
+                  ],
+                  PebbleFormActionRow(
+                    label: _zh ? '一小时后' : 'In one hour',
+                    icon: CupertinoIcons.clock,
+                    onPressed: _ready
+                        ? () => _snooze(now.add(const Duration(hours: 1)))
+                        : null,
+                  ),
+                  PebbleFormActionRow(
+                    label: _zh ? '明天上午 9 点' : 'Tomorrow at 9 AM',
+                    icon: CupertinoIcons.calendar,
+                    onPressed: _ready
+                        ? () => _snooze(
+                            DateTime(now.year, now.month, now.day + 1, 9),
+                          )
+                        : null,
+                  ),
+                  PebbleFormActionRow(
+                    label: _zh ? '一周后上午 9 点' : 'In a week at 9 AM',
+                    icon: CupertinoIcons.calendar,
+                    onPressed: _ready
+                        ? () => _snooze(
+                            DateTime(now.year, now.month, now.day + 7, 9),
+                          )
+                        : null,
+                  ),
+                  PebbleFormActionRow(
+                    actionKey: const ValueKey('custom-snooze-time'),
+                    label: _zh ? '选择日期与时间' : 'Choose date and time',
+                    icon: CupertinoIcons.time,
+                    onPressed: _ready ? _customTime : null,
+                  ),
+                ],
+              ),
+              PebbleFormGroup(
+                title: _zh ? '发件人信任' : 'Sender trust',
+                footnote: widget.sender,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                    child: Text(
                       state.senderTrust == null
                           ? (_zh ? '尚未信任' : 'Not trusted')
                           : state.senderTrust == SenderTrustLevel.images
                           ? (_zh ? '已允许此发件人的图片' : 'Images trusted')
                           : (_zh ? '已信任此发件人的内容' : 'Sender content trusted'),
+                      style: TextStyle(fontSize: 15, color: ink),
                     ),
-                    CupertinoButton(
-                      onPressed: _ready
-                          ? () => _trust(SenderTrustLevel.images)
-                          : null,
-                      child: Text(
-                        _zh ? '始终允许此发件人的图片' : 'Always allow sender images',
-                      ),
+                  ),
+                  PebbleFormActionRow(
+                    label: _zh ? '始终允许此发件人的图片' : 'Always allow sender images',
+                    icon: CupertinoIcons.photo,
+                    onPressed: _ready
+                        ? () => _trust(SenderTrustLevel.images)
+                        : null,
+                  ),
+                  PebbleFormActionRow(
+                    label: _zh ? '信任此发件人的全部内容' : 'Trust all sender content',
+                    icon: CupertinoIcons.checkmark_shield,
+                    onPressed: _ready ? () => _trust(SenderTrustLevel.all) : null,
+                  ),
+                  if (state.senderTrust != null)
+                    PebbleFormActionRow(
+                      label: _zh ? '移除信任' : 'Remove trust',
+                      icon: CupertinoIcons.xmark_circle,
+                      destructive: true,
+                      onPressed: _ready ? () => _trust(null) : null,
                     ),
-                    CupertinoButton(
-                      onPressed: _ready
-                          ? () => _trust(SenderTrustLevel.all)
-                          : null,
-                      child: Text(
-                        _zh ? '信任此发件人的全部内容' : 'Trust all sender content',
-                      ),
-                    ),
-                    if (state.senderTrust != null)
-                      CupertinoButton(
-                        onPressed: _ready ? () => _trust(null) : null,
-                        child: Text(_zh ? '移除信任' : 'Remove trust'),
-                      ),
-                    if (_changed)
-                      Semantics(
-                        liveRegion: true,
-                        child: Text(_zh ? '更改已保存。' : 'Changes saved.'),
-                      ),
-                  ],
                 ],
               ),
-            ),
-          ),
+              if (_changed)
+                PebbleFormStatus(_zh ? '更改已保存。' : 'Changes saved.'),
+            ],
+          ],
         ),
       ),
     );

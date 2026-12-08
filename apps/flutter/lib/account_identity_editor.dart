@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import 'mail_actions.dart';
 import 'rust_api.dart';
+import 'pebble_form.dart';
 
 class AccountIdentityEditor extends StatefulWidget {
   const AccountIdentityEditor({
@@ -174,15 +175,9 @@ class _AccountIdentityEditorState extends State<AccountIdentityEditor> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Semantics(
-                        header: true,
-                        child: Text(
-                          zh ? '验证邮箱身份' : 'Verify mailbox',
-                          style: CupertinoTheme.of(context)
-                              .textTheme
-                              .navTitleTextStyle,
-                        ),
-                      ),
+                      PebbleFormTitle(
+  zh ? '验证邮箱身份' : 'Verify mailbox',
+),
                       const SizedBox(height: 16),
                       Text(zh ? '当前保存的地址' : 'Saved address'),
                       Text(

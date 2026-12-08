@@ -8,6 +8,7 @@ import 'package:flutter/material.dart' show SelectableText;
 
 import 'mail_actions.dart';
 import 'profile_editing_consent.dart';
+import 'pebble_form.dart';
 import 'rust_api.dart';
 import 'shell_commands.dart';
 import 'shortcut_bindings.dart';
@@ -441,29 +442,25 @@ class _AssistantPageState extends State<AssistantPage> {
                         ),
                       if (_action == AssistantAction.translate) ...[
                         const SizedBox(height: 12),
-                        Text(
-                          _zh
+                        PebbleFormField(
+  controller: _source,
+  label: _zh
                               ? '源语言（auto 自动）'
                               : 'Source language (auto for detection)',
-                        ),
-                        CupertinoTextField(
-                          controller: _source,
-                          enabled: _ready,
-                          onChanged: (_) => setState(() => _result = null),
-                        ),
+  enabled: _ready,
+  onChanged: (_) => setState(() => _result = null),
+),
                       ],
                     ],
                     const SizedBox(height: 16),
-                    Text(
-                      _zh
+                    PebbleFormField(
+  controller: _language,
+  label: _zh
                           ? '目标语言（如 zh、en）'
                           : 'Target language (for example zh or en)',
-                    ),
-                    CupertinoTextField(
-                      controller: _language,
-                      enabled: _ready,
-                      onChanged: (_) => setState(() => _result = null),
-                    ),
+  enabled: _ready,
+  onChanged: (_) => setState(() => _result = null),
+),
                     CupertinoButton.filled(
                       key: const ValueKey('run-assistant'),
                       onPressed: _ready ? _run : null,

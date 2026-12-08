@@ -118,7 +118,10 @@ CoreSession assembleCoreSession({
   final creds = CredentialStore(store, crypto);
   final oauth = OAuthService(creds);
   final xoauth2 = XOAuth2Service(creds);
-  OAuthConfig configFor(String provider) => oauthConfigForProvider(provider);
+  OAuthConfig configFor(String provider) => oauthConfigForProvider(
+        provider,
+        dotenvContents: loadOAuthDotenv(extraDirectories: [profileDir]),
+      );
   final connector = PebbleMailConnector(
     creds: creds,
     oauth: oauth,

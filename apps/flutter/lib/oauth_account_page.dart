@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import 'mail_actions.dart';
 import 'profile_editing_consent.dart';
+import 'pebble_form.dart';
 import 'rust_api.dart';
 
 class OAuthAccountPage extends StatefulWidget {
@@ -206,21 +207,16 @@ class _OAuthAccountPageState extends State<OAuthAccountPage> {
     bool number = false,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
-    child: Semantics(
-      label: label,
-      child: CupertinoTextField(
-        key: ValueKey('oauth-account-$key'),
-        controller: controller,
-        placeholder: label,
-        enabled: !_busy && !_confirming && _current,
-        maxLength: 1024,
-        keyboardType: number ? TextInputType.number : TextInputType.text,
-        autocorrect: false,
-        enableSuggestions: false,
-        onChanged: (_) => setState(() {}),
-        padding: const EdgeInsets.all(14),
-      ),
-    ),
+    child: PebbleFormField(
+  fieldKey: ValueKey('oauth-account-$key'),
+  controller: controller,
+  label: label,
+  placeholder: label,
+  enabled: !_busy && !_confirming && _current,
+  keyboardType: number ? TextInputType.number : TextInputType.text,
+  maxLength: 1024,
+  onChanged: (_) => setState(() {}),
+),
   );
 
   @override

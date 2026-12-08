@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 
 import 'mail_actions.dart';
 import 'rust_api.dart';
+import 'pebble_form.dart';
 
 class BoardReorderEditor extends StatefulWidget {
   const BoardReorderEditor({
@@ -314,15 +315,9 @@ class _BoardReorderEditorState extends State<BoardReorderEditor> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Semantics(
-                              header: true,
-                              child: Text(
-                                zh ? '重新排列此列' : 'Reorder this column',
-                                style: CupertinoTheme.of(context)
-                                    .textTheme
-                                    .navTitleTextStyle,
-                              ),
-                            ),
+                            PebbleFormTitle(
+  zh ? '重新排列此列' : 'Reorder this column',
+),
                             const SizedBox(height: 16),
                             if (!current)
                               Text(

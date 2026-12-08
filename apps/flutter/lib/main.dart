@@ -1946,13 +1946,15 @@ class _TitleBar extends StatelessWidget {
               button: true,
               label: zh ? '写信' : 'Compose',
               child: CupertinoButton(
-                padding: const EdgeInsets.all(6),
-                minimumSize: const Size(28, 28),
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(30, 30),
+                borderRadius: BorderRadius.circular(PebbleRadius.control),
+                color: PebbleColors.accent.resolveFrom(context),
                 onPressed: onCompose,
-                child: Icon(
+                child: const Icon(
                   CupertinoIcons.square_pencil,
                   size: 16,
-                  color: PebbleColors.text.resolveFrom(context),
+                  color: Color(0xffffffff),
                 ),
               ),
             ),

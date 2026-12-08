@@ -3,6 +3,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'mail_actions.dart';
 import 'profile_editing_consent.dart';
 import 'rule_editor_page.dart';
+import 'pebble_form.dart';
 import 'rust_api.dart';
 
 class ProfileManagementPage extends StatefulWidget {
@@ -334,24 +335,14 @@ class _ProfileManagementPageState extends State<ProfileManagementPage> {
                       child: Text(_zh ? '刷新设置' : 'Refresh settings'),
                     ),
                   if (settings != null && !_invalid) ...[
-                    Text(
-                      _zh ? '全局代理' : 'Global proxy',
-                      style: CupertinoTheme.of(context)
-                          .textTheme
-                          .navTitleTextStyle,
-                    ),
-                    Text(
-                      _zh ? '对使用全局策略的账户与外部服务生效。账户自己的代理策略保持不变。' : 'Applies to accounts and external services using the global policy. Account proxy overrides are retained.',
-                    ),
-                    const SizedBox(height: 12),
-                    CupertinoTextField(
-                      key: const ValueKey('global-proxy-host'),
-                      controller: _host,
-                      enabled: _ready,
-                      placeholder: _zh ? '代理主机' : 'Proxy host',
-                      autocorrect: false,
-                      onChanged: (_) => setState(() {}),
-                    ),
+                    PebbleFormField(
+  fieldKey: const ValueKey('global-proxy-host'),
+  controller: _host,
+  label: _zh ? '对使用全局策略的账户与外部服务生效。账户自己的代理策略保持不变。' : 'Applies to accounts and external services using the global policy. Account proxy overrides are retained.',
+  placeholder: _zh ? '代理主机' : 'Proxy host',
+  enabled: _ready,
+  onChanged: (_) => setState(() {}),
+),
                     const SizedBox(height: 8),
                     CupertinoTextField(
                       key: const ValueKey('global-proxy-port'),

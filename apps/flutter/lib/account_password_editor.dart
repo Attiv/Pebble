@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
+import 'pebble_form.dart';
 import 'rust_api.dart';
 
 class AccountPasswordEditor extends StatefulWidget {
@@ -96,31 +97,6 @@ class _AccountPasswordEditorState extends State<AccountPasswordEditor> {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     final ink = CupertinoColors.label.resolveFrom(context);
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-    Widget field(String id, String label, TextEditingController controller) =>
-        Padding(
-          padding: const EdgeInsets.only(top: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(label),
-              const SizedBox(height: 8),
-              Semantics(
-                label: label,
-                child: CupertinoTextField(
-                  key: ValueKey(id),
-                  controller: controller,
-                  enabled: !_saving,
-                  obscureText: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  enableIMEPersonalizedLearning: false,
-                  padding: const EdgeInsets.all(12),
-                  onChanged: (_) => setState(_resetFeedback),
-                ),
-              ),
-            ],
-          ),
-        );
 
     return ValueListenableBuilder(
       valueListenable: widget.current,
@@ -144,100 +120,106 @@ class _AccountPasswordEditorState extends State<AccountPasswordEditor> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Semantics(
-                          header: true,
-                          child: Text(
-                            zh ? '更换邮件密码' : 'Replace mail password',
-                            style: CupertinoTheme.of(context)
-                                .textTheme
-                                .navTitleTextStyle,
-                          ),
+                        PebbleFormTitle(
+                          zh ? '更换邮件密码' : 'Replace mail password',
                         ),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 4),
                         if (!_current)
-                          Text(
+                          PebbleFormNote(
                             zh
                                 ? '原账户已不可用。'
                                 : 'The original account is unavailable.',
                           )
                         else ...[
-                          Text(widget.email, textDirection: TextDirection.ltr),
-                          const SizedBox(height: 16),
-                          Text(
-                            zh ? '只更换所选密码。服务器设置不变，不会连接服务器。' : 'Only the selected password changes. Server settings stay the same; no connection is made.',
-                          ),
-                          const SizedBox(height: 16),
-                          for (final slot in ManualPasswordSlot.values)
-                            Semantics(
-                              checked: _slot == slot,
-                              inMutuallyExclusiveGroup: true,
-                              child: CupertinoButton(
-                                key: ValueKey('password-slot-${slot.name}'),
-                                onPressed: _saving
-                                    ? null
-                                    : () {
-                                        if (_slot == slot) return;
-                                        _clearPasswords();
-                                        setState(() {
-                                          _slot = slot;
-                                          _resetFeedback();
-                                        });
-                                      },
-                                foregroundColor: ink,
-                                alignment: AlignmentDirectional.centerStart,
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 8,
-                                ),
-                                child: Row(
-                                  children: [
-                                    ExcludeSemantics(
-                                      child: Icon(
-                                        _slot == slot
-                                            ? CupertinoIcons
-                                                  .checkmark_circle_fill
-                                            : CupertinoIcons.circle,
-                                      ),
+                          PebbleFormNote(widget.email),
+                          PebbleFormGroup(
+                            footnote: zh
+                                ? '只更换所选密码。服务器设置不变，不会连接服务器。'
+                                : 'Only the selected password changes. Server settings stay the same; no connection is made.',
+                            children: [
+                              for (final slot in ManualPasswordSlot.values)
+                                Semantics(
+                                  checked: _slot == slot,
+                                  inMutuallyExclusiveGroup: true,
+                                  child: CupertinoButton(
+                                    key: ValueKey('password-slot-${slot.name}'),
+                                    onPressed: _saving
+                                        ? null
+                                        : () {
+                                            if (_slot == slot) return;
+                                            _clearPasswords();
+                                            setState(() {
+                                              _slot = slot;
+                                              _resetFeedback();
+                                            });
+                                          },
+                                    foregroundColor: ink,
+                                    alignment: AlignmentDirectional.centerStart,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 12,
                                     ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Text(
-                                        slot == ManualPasswordSlot.incoming
-                                            ? (zh
-                                                  ? '收信密码'
-                                                  : 'Incoming password')
-                                            : (zh
-                                                  ? '发信密码（SMTP）'
-                                                  : 'Outgoing password (SMTP)'),
-                                      ),
+                                    minimumSize: const Size(0, 48),
+                                    child: Row(
+                                      children: [
+                                        ExcludeSemantics(
+                                          child: Icon(
+                                            _slot == slot
+                                                ? CupertinoIcons
+                                                      .checkmark_circle_fill
+                                                : CupertinoIcons.circle,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Text(
+                                            slot == ManualPasswordSlot.incoming
+                                                ? (zh
+                                                      ? '收信密码'
+                                                      : 'Incoming password')
+                                                : (zh
+                                                      ? '发信密码（SMTP）'
+                                                      : 'Outgoing password (SMTP)'),
+                                            style: const TextStyle(fontSize: 15),
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ],
+                                  ),
                                 ),
+                              PebbleFormField(
+                                fieldKey: const ValueKey(
+                                  'new-account-password',
+                                ),
+                                label: zh ? '新密码' : 'New password',
+                                controller: _password,
+                                secret: true,
+                                enabled: !_saving,
+                                onChanged: (_) => setState(_resetFeedback),
                               ),
-                            ),
-                          field(
-                            'new-account-password',
-                            zh ? '新密码' : 'New password',
-                            _password,
-                          ),
-                          field(
-                            'repeat-account-password',
-                            zh ? '再次输入新密码' : 'Confirm new password',
-                            _repeat,
+                              PebbleFormField(
+                                fieldKey: const ValueKey(
+                                  'repeat-account-password',
+                                ),
+                                label: zh ? '再次输入新密码' : 'Confirm new password',
+                                controller: _repeat,
+                                secret: true,
+                                enabled: !_saving,
+                                onChanged: (_) => setState(_resetFeedback),
+                              ),
+                            ],
                           ),
                           if (_invalid || _failed)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 16),
-                              child: Semantics(
-                                liveRegion: true,
-                                child: Text(
-                                  _invalid
-                                      ? (zh
-                                            ? '请选择收信或发信，并输入两次相同的有效密码。'
-                                            : 'Select incoming or outgoing and enter the same valid password twice.')
-                                      : (zh
-                                            ? '未能更换密码。请检查账户和 TLS 设置，然后重新输入密码。'
-                                            : 'Could not replace the password. Check the account and TLS settings, then re-enter it.'),
-                                ),
+                            Semantics(
+                              liveRegion: true,
+                              child: PebbleFormNote(
+                                _invalid
+                                    ? (zh
+                                          ? '请选择收信或发信，并输入两次相同的有效密码。'
+                                          : 'Select incoming or outgoing and enter the same valid password twice.')
+                                    : (zh
+                                          ? '未能更换密码。请检查账户和 TLS 设置，然后重新输入密码。'
+                                          : 'Could not replace the password. Check the account and TLS settings, then re-enter it.'),
                               ),
                             ),
                           const SizedBox(height: 20),

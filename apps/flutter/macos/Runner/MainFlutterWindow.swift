@@ -25,6 +25,8 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     self.setFrame(windowFrame, display: true)
     self.delegate = self
     setupStatusItem()
+    // The storyboard menu ships without a Close item, so Cmd+W did nothing.
+    DispatchQueue.main.async { [weak self] in self?.installCloseMenuItem() }
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     networkAvailability = NetworkAvailability()
@@ -233,6 +235,38 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
   func showForExternalActivation() {
     startupVisibilityPending = false
     makeKeyAndOrderFront(nil)
+  }
+
+  /// Cmd+W closes Pebble (2026-12-08).
+  ///
+  /// The bundled MainMenu.xib has no Close item, so the shortcut was dead.
+  /// Menu key equivalents are matched before the Flutter view sees the key,
+  /// so this works even while a text field has focus.
+  private func installCloseMenuItem() {
+    guard let mainMenu = NSApp.mainMenu else { return }
+    let item = NSMenuItem(
+      title: Self.closeMenuTitle,
+      action: #selector(closeFromMenu),
+      keyEquivalent: "w")
+    item.target = self
+    // Prefer the Window menu; fall back to the application menu.
+    let host = mainMenu.items.first { menu in
+      menu.submenu?.items.contains { $0.title == "Minimize" } == true
+    }?.submenu ?? mainMenu.items.first?.submenu
+    guard let host else { return }
+    // Never install twice (awakeFromNib can run more than once for restored windows).
+    if host.items.contains(where: { $0.title == Self.closeMenuTitle }) { return }
+    if let minimize = host.items.firstIndex(where: { $0.title == "Minimize" }) {
+      host.insertItem(item, at: minimize + 1)
+    } else {
+      host.addItem(item)
+    }
+  }
+
+  private static let closeMenuTitle = "Close Pebble"
+
+  @objc private func closeFromMenu() {
+    NSApplication.shared.terminate(nil)
   }
 
   private func setupStatusItem() {

@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
 import 'mail_actions.dart';
+import 'pebble_form.dart';
 import 'rust_api.dart';
 
 class AccountProxyEditor extends StatefulWidget {
@@ -212,31 +213,22 @@ class _AccountProxyEditorState extends State<AccountProxyEditor> {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Semantics(
-                            header: true,
-                            child: Text(
-                              zh ? '账户代理设置' : 'Account proxy settings',
-                              style: CupertinoTheme.of(context)
-                                  .textTheme
-                                  .navTitleTextStyle,
-                            ),
+                          PebbleFormTitle(
+                            zh ? '账户代理设置' : 'Account proxy settings',
                           ),
-                          const SizedBox(height: 16),
-                          Text(
-                            widget.account.email,
-                            textDirection: TextDirection.ltr,
-                          ),
-                          const SizedBox(height: 20),
+                          PebbleFormNote(widget.account.email),
                           if (!current)
-                            Text(
+                            PebbleFormNote(
                               zh ? '原账户已不可用，请关闭后重新打开。' : 'The original account is unavailable. Close and reopen this page.',
                             )
                           else if (_loading)
-                            Text(zh ? '正在读取代理设置…' : 'Loading proxy settings…')
+                            PebbleFormNote(
+                              zh ? '正在读取代理设置…' : 'Loading proxy settings…',
+                            )
                           else if (_loadError) ...[
                             Semantics(
                               liveRegion: true,
-                              child: Text(
+                              child: PebbleFormNote(
                                 zh ? '无法读取代理设置，请重试。' : 'Could not load proxy settings. Please retry.',
                               ),
                             ),
@@ -247,10 +239,9 @@ class _AccountProxyEditorState extends State<AccountProxyEditor> {
                               child: Text(zh ? '重试' : 'Retry'),
                             ),
                           ] else if (_initial != null) ...[
-                            Text(
-                              zh ? '仅影响此账户后续的邮件连接和 OAuth 请求；跟随全局会使用现有全局配置。' : 'Applies to future mail connections and OAuth requests for this account. Inherit uses the saved global configuration.',
-                            ),
-                            const SizedBox(height: 16),
+                            PebbleFormGroup(
+                              footnote: zh ? '仅影响此账户后续的邮件连接和 OAuth 请求；跟随全局会使用现有全局配置。' : 'Applies to future mail connections and OAuth requests for this account. Inherit uses the saved global configuration.',
+                              children: [
                             for (final policy in AccountProxyPolicy.values)
                               Semantics(
                                 inMutuallyExclusiveGroup: true,
@@ -259,6 +250,11 @@ class _AccountProxyEditorState extends State<AccountProxyEditor> {
                                   key: ValueKey('account-proxy-${policy.name}'),
                                   foregroundColor: ink,
                                   alignment: AlignmentDirectional.centerStart,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 12,
+                                  ),
+                                  minimumSize: const Size(0, 48),
                                   onPressed: _saving
                                       ? null
                                       : () => setState(() {
@@ -295,50 +291,38 @@ class _AccountProxyEditorState extends State<AccountProxyEditor> {
                                 ),
                               ),
                             if (_policy == AccountProxyPolicy.custom) ...[
-                              const SizedBox(height: 16),
-                              Text(zh ? '代理主机' : 'Proxy host'),
-                              const SizedBox(height: 8),
-                              Semantics(
+                              PebbleFormField(
+                                fieldKey: const ValueKey('account-proxy-host'),
                                 label: zh ? '代理主机' : 'Proxy host',
-                                child: CupertinoTextField(
-                                  key: const ValueKey('account-proxy-host'),
-                                  controller: _host,
-                                  enabled: !_saving,
-                                  autocorrect: false,
-                                  enableSuggestions: false,
-                                  keyboardType: TextInputType.url,
-                                  padding: const EdgeInsets.all(12),
-                                  onChanged: (_) =>
-                                      setState(() => _invalid = false),
-                                ),
+                                controller: _host,
+                                enabled: !_saving,
+                                keyboardType: TextInputType.url,
+                                onChanged: (_) =>
+                                    setState(() => _invalid = false),
                               ),
-                              const SizedBox(height: 16),
-                              Text(zh ? '代理端口' : 'Proxy port'),
-                              const SizedBox(height: 8),
-                              Semantics(
+                              PebbleFormField(
+                                fieldKey: const ValueKey('account-proxy-port'),
                                 label: zh ? '代理端口' : 'Proxy port',
-                                child: CupertinoTextField(
-                                  key: const ValueKey('account-proxy-port'),
-                                  controller: _port,
-                                  enabled: !_saving,
-                                  keyboardType: TextInputType.number,
-                                  padding: const EdgeInsets.all(12),
-                                  onChanged: (_) =>
-                                      setState(() => _invalid = false),
-                                ),
+                                controller: _port,
+                                enabled: !_saving,
+                                keyboardType: TextInputType.number,
+                                onChanged: (_) =>
+                                    setState(() => _invalid = false),
                               ),
                             ],
+                              ],
+                            ),
                             if (_invalid)
                               Semantics(
                                 liveRegion: true,
-                                child: Text(
+                                child: PebbleFormNote(
                                   zh ? '请输入不含网址、凭据或空白的主机，以及 1–65535 的端口。' : 'Enter a host without a URL, credentials or whitespace, and a port from 1 to 65535.',
                                 ),
                               ),
                             if (_saveError)
                               Semantics(
                                 liveRegion: true,
-                                child: Text(
+                                child: PebbleFormNote(
                                   zh ? '无法保存代理设置，请检查后重试。' : 'Could not save proxy settings. Check and retry.',
                                 ),
                               ),

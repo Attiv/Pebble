@@ -86,7 +86,8 @@ void main() {
   }
 
   Future<void> tap(WidgetTester tester, String key) async {
-    final finder = find.byKey(ValueKey(key));
+    // 表单字段现在带可见标签，页面更高；按钮可能在视口外但仍在树里。
+    final finder = find.byKey(ValueKey(key), skipOffstage: false);
     await tester.ensureVisible(finder);
     await tester.pump();
     await tester.tap(finder);

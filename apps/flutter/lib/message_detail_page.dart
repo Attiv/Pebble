@@ -1645,6 +1645,8 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
           widget.actions != null && widget.profileDirectory != null
           ? _openSelectionAssistant
           : null,
+      // 正文按内容撑高，滚动的是整个阅读页而不是 WebView 内部。
+      expandToContent: true,
     );
     Widget header(MessageHeaderSection section) => MessageHeader(
       detail: detail,
@@ -1673,44 +1675,47 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
             if (console &&
                 constraints.maxWidth >= 1000 &&
                 MediaQuery.textScalerOf(context).scale(17) <= 25.5) {
-              return Column(
-                children: [
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: constraints.maxHeight / 3,
-                    ),
-                    child: SingleChildScrollView(
-                      primary: false,
-                      child: header(MessageHeaderSection.subject),
-                    ),
-                  ),
-                  Expanded(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+              // 头部、详情侧栏与正文共用一个滚动视图：正文按内容撑高，
+              // 滚动条属于整页而不是 WebView 内部。
+              return SingleChildScrollView(
+                primary: false,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    header(MessageHeaderSection.subject),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         SizedBox(
                           key: const ValueKey('message-details-rail'),
                           width: 320,
-                          child: SingleChildScrollView(
-                            primary: false,
-                            child: Column(
-                              children: [
-                                header(MessageHeaderSection.identity),
-                                ?invitation,
-                                controls,
-                              ],
-                            ),
+                          child: Column(
+                            children: [
+                              header(MessageHeaderSection.identity),
+                              ?invitation,
+                              controls,
+                            ],
                           ),
                         ),
-                        Container(
-                          width: 0.5,
-                          color: CupertinoColors.separator.resolveFrom(context),
+                        Expanded(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              border: Border(
+                                left: BorderSide(
+                                  color: CupertinoColors.separator.resolveFrom(
+                                    context,
+                                  ),
+                                  width: 0.5,
+                                ),
+                              ),
+                            ),
+                            child: body,
+                          ),
                         ),
-                        Expanded(child: body),
                       ],
                     ),
-                  ),
-                ],
+                  ],
+                ),
               );
             }
             return CustomScrollView(
@@ -1719,13 +1724,18 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                   child: Column(
                     children: [
                       header(MessageHeaderSection.complete),
-                      _actionToolbar(detail, chinese),
+                      // 窄屏不重复顶部图标条：回复在底部回复行，
+                      // 星标/归档/删除/移动在底部标志栏，看板与会议在控件行。
+                      if (!PebbleDensity.isCompact(context))
+                        _actionToolbar(detail, chinese),
                       ?invitation,
                       controls,
                     ],
                   ),
                 ),
-                SliverFillRemaining(hasScrollBody: true, child: body),
+                // 正文按内容撑高，整页一起滚（原来这里填满剩余高度，
+                // 滚动条落在 WebView 内部）。
+                SliverToBoxAdapter(child: body),
               ],
             );
           },
@@ -1916,18 +1926,25 @@ extension on _MessageDetailPageState {
       Color? color,
     }) {
       return CupertinoButton(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        minimumSize: const Size(0, 28),
-        borderRadius: BorderRadius.circular(PebbleRadius.xs),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        minimumSize: const Size(0, 32),
+        borderRadius: BorderRadius.circular(PebbleRadius.control),
         onPressed: onPressed,
         child: Icon(
           icon,
-          size: 16,
+          size: 18,
           color: color ?? secondary,
           semanticLabel: label,
         ),
       );
     }
+
+    Widget divider() => Container(
+      width: 1,
+      height: 16,
+      margin: const EdgeInsets.symmetric(horizontal: 6),
+      color: PebbleColors.border.resolveFrom(context),
+    );
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
@@ -1953,6 +1970,7 @@ extension on _MessageDetailPageState {
                   ? null
                   : () => _compose(ReplyIntent.forward),
             ),
+            divider(),
           ],
           button(
             icon: isStarred ? CupertinoIcons.star_fill : CupertinoIcons.star,
@@ -1986,6 +2004,8 @@ extension on _MessageDetailPageState {
                 ? null
                 : () => _deleteOrRestore(detail),
           ),
+          if (widget.profileDirectory != null && widget.actions != null)
+            divider(),
           if (widget.profileDirectory != null && widget.actions != null)
             button(
               icon: CupertinoIcons.calendar,

@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 
 import 'mail_actions.dart';
 import 'rust_api.dart';
+import 'pebble_form.dart';
 
 class AccountSyncFoldersEditor extends StatefulWidget {
   const AccountSyncFoldersEditor({
@@ -209,15 +210,9 @@ class _AccountSyncFoldersEditorState extends State<AccountSyncFoldersEditor> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Semantics(
-                          header: true,
-                          child: Text(
-                            zh ? '同步文件夹' : 'Sync folders',
-                            style: CupertinoTheme.of(context)
-                                .textTheme
-                                .navTitleTextStyle,
-                          ),
-                        ),
+                        PebbleFormTitle(
+  zh ? '同步文件夹' : 'Sync folders',
+),
                         const SizedBox(height: 16),
                         Text(
                           widget.account.email,
