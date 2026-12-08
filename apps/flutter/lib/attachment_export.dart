@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:async';
 import 'dart:io';
 
@@ -95,6 +96,13 @@ bool canOpenAttachmentFilename(String filename) =>
       'tiff',
       'bmp',
     }.contains(filename.split('.').last.toLowerCase());
+
+typedef LoadAttachmentBytes = Future<Uint8List?> Function({
+  required String accountId,
+  String? folderId,
+  required String messageId,
+  required String attachmentId,
+});
 
 typedef ExportAttachment = Future<bool> Function({
   required String accountId,

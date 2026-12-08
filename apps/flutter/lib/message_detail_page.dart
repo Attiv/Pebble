@@ -52,6 +52,7 @@ class MessageDetailPage extends StatefulWidget {
     required this.messageId,
     required this.loadMessageDetail,
     this.saveAttachment = exportProfileAttachment,
+    this.loadAttachmentBytes = loadProfileAttachmentBytes,
     this.shareAttachment = shareProfileAttachment,
     this.openAttachment = openProfileAttachment,
     this.readingThemePreferences,
@@ -95,6 +96,7 @@ class MessageDetailPage extends StatefulWidget {
   final ExportAttachment saveAttachment;
   final ExportAttachment shareAttachment;
   final ExportAttachment openAttachment;
+  final LoadAttachmentBytes loadAttachmentBytes;
   final ReadingThemePreferences? readingThemePreferences;
   final RemoteImagePreferences? remoteImagePreferences;
   final LoadMessageContact loadMessageContact;
@@ -1601,6 +1603,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
       detail: detail,
       chinese: chinese,
       saveAttachment: widget.saveAttachment,
+      loadAttachmentBytes: widget.loadAttachmentBytes,
       shareAttachment: widget.shareAttachment,
       openAttachment: widget.openAttachment,
       allowRemoteImages: _imagesAllowed(detail),
@@ -1722,7 +1725,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                     ],
                   ),
                 ),
-                SliverToBoxAdapter(child: body),
+                SliverFillRemaining(hasScrollBody: true, child: body),
               ],
             );
           },
@@ -2041,6 +2044,7 @@ class _MessageControls extends StatelessWidget {
     required this.detail,
     required this.chinese,
     required this.saveAttachment,
+    required this.loadAttachmentBytes,
     required this.shareAttachment,
     required this.openAttachment,
     required this.allowRemoteImages,
@@ -2059,6 +2063,7 @@ class _MessageControls extends StatelessWidget {
   final ExportAttachment saveAttachment;
   final ExportAttachment shareAttachment;
   final ExportAttachment openAttachment;
+  final LoadAttachmentBytes loadAttachmentBytes;
   final bool allowRemoteImages;
   final VoidCallback showPrivacy;
   final ReadingThemePreferences? readingThemePreferences;
@@ -2195,6 +2200,7 @@ class _MessageControls extends StatelessWidget {
               detail: detail,
               chinese: chinese,
               saveAttachment: saveAttachment,
+              loadAttachmentBytes: loadAttachmentBytes,
               shareAttachment: shareAttachment,
               openAttachment: openAttachment,
               canSave: supportsAttachmentSave,

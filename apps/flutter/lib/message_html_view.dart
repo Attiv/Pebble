@@ -82,7 +82,7 @@ main { box-sizing: border-box; max-width: ${readingTheme.width == null ? 'none' 
   padding: ${readingTheme.padding == 0 ? '0' : 'clamp(12px, 4vw, ${readingTheme.padding}px)'}; border-radius: 0;
   color-scheme: light; background: ${dark ? (readingTheme.darkPaper ?? readingTheme.paper) : readingTheme.paper}; color: ${dark ? (readingTheme.darkInk ?? readingTheme.ink) : readingTheme.ink};
   font-family: ${readingTheme.font}; font-size: ${fontSize}px;
-  line-height: ${readingTheme.leading}; overflow-wrap: anywhere; }
+  line-height: ${readingTheme.leading}; overflow-wrap: break-word; }
 ${readingTheme.headingFont == null ? '' : 'h1, h2, h3, h4, h5, h6 { font-family: ${readingTheme.headingFont}; }'}
 img { max-width: 100%; height: auto; }
 pre { white-space: pre-wrap; }
@@ -496,7 +496,7 @@ class MessageHtmlViewState extends State<MessageHtmlView> {
             );
           },
           child: HtmlWidget(
-            widget.sanitizedHtml,
+            relaxSmallTableWidths(widget.sanitizedHtml),
             key: ValueKey(request),
             factoryBuilder: () =>
                 RestrictedMessageWidgetFactory(widget.allowRemoteImages),
@@ -606,6 +606,29 @@ class MessageHtmlViewState extends State<MessageHtmlView> {
       child: view,
     );
   }
+}
+
+/// fwfh's table layout treats legacy pixel widths as hard
+/// constraints, which crushes text cells inside nested email
+/// tables (e.g. the Teams store buttons declared 44px wide).
+/// Dropping small pixel widths lets cells size to their content,
+/// the way browsers lay out these tables.
+String relaxSmallTableWidths(String html) {
+  final tagPattern = RegExp(r'<(table|td|th)\b[^>]*>', caseSensitive: false);
+  return html.replaceAllMapped(tagPattern, (match) {
+    var tag = match.group(0)!;
+    tag = tag.replaceAllMapped(RegExp(r'\swidth="(\d+)"'), (m) {
+      final value = int.tryParse(m.group(1)!) ?? 0;
+      return value > 0 && value < 160 ? '' : m.group(0)!;
+    });
+    tag = tag.replaceAllMapped(RegExp(r'(style="[^"]*?)\bwidth:\s*(\d+)px'), (
+      m,
+    ) {
+      final value = int.tryParse(m.group(2)!) ?? 0;
+      return value > 0 && value < 160 ? m.group(1)! : m.group(0)!;
+    });
+    return tag;
+  });
 }
 
 class RestrictedMessageWidgetFactory extends WidgetFactory {

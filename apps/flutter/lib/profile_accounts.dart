@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -195,6 +196,27 @@ Future<SavedContact?> loadProfileMessageContact({
     address: address,
   );
   return isCurrent() ? contact : null;
+}
+
+Future<Uint8List?> loadProfileAttachmentBytes({
+  required String accountId,
+  String? folderId,
+  required String messageId,
+  required String attachmentId,
+}) async {
+  try {
+    final profile = await loadProfileDirectory();
+    final attachment = await readAttachmentFromProfile(
+      profileDir: profile,
+      accountId: accountId,
+      folderId: folderId,
+      messageId: messageId,
+      attachmentId: attachmentId,
+    );
+    return attachment.bytes;
+  } catch (_) {
+    return null;
+  }
 }
 
 Future<bool> exportProfileAttachment({

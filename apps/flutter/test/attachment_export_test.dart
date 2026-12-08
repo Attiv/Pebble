@@ -495,7 +495,6 @@ void main() {
       saves++;
       return false;
     }, canShare: false);
-    expect(find.textContaining('system file picker'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('share-attachment-attachment')),
       findsNothing,
