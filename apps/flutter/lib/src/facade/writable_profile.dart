@@ -2476,23 +2476,32 @@ class DartWritableMailProfile extends WritableMailProfile {
   // Intelligence
   // -------------------------------------------------------------
 
-  ServiceConfiguration? _serviceConfig(Object? record) {
-    if (record == null) return null;
-    final dynamic value = record;
-    return ServiceConfiguration(
-      provider: value.providerType as String,
-      config: value.config as String,
-      enabled: value.enabled as bool,
-    );
-  }
+  ServiceConfiguration? _aiServiceConfig(AiConfigRecord? record) =>
+      record == null
+      ? null
+      : ServiceConfiguration(
+          provider: record.providerType,
+          config: record.config,
+          enabled: record.isEnabled,
+        );
+
+  ServiceConfiguration? _translateServiceConfig(
+    TranslateConfigRecord? record,
+  ) => record == null
+      ? null
+      : ServiceConfiguration(
+          provider: record.providerType,
+          config: record.config,
+          enabled: record.isEnabled,
+        );
 
   @override
   Future<IntelligenceSettings> intelligenceSettings() async {
     try {
       final settings = await _active.intelligence.settings();
       return IntelligenceSettings(
-        ai: _serviceConfig(settings.ai),
-        translate: _serviceConfig(settings.translate),
+        ai: _aiServiceConfig(settings.ai),
+        translate: _translateServiceConfig(settings.translate),
       );
     } catch (_) {
       throw 'Service settings could not be loaded. Check access and retry.';
