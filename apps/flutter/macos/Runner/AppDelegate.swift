@@ -4,8 +4,10 @@ import ServiceManagement
 
 @main
 class AppDelegate: FlutterAppDelegate {
+  /// Pebble is a tray app: losing the window (Cmd+W hide, close) must
+  /// never terminate it. Quit stays on Cmd+Q and the tray menu.
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-    return true
+    return false
   }
 
   /// Cmd+W now hides the window and leaves Pebble running in the tray, so a

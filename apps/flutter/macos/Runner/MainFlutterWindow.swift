@@ -237,7 +237,8 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     makeKeyAndOrderFront(nil)
   }
 
-  /// Cmd+W hides Pebble to the tray instead of quitting (2026-12-08).
+  /// Cmd+W hides the window instead of quitting; Pebble keeps running
+  /// in the background (2026-12-08).
   ///
   /// The bundled MainMenu.xib has no Close item, so the shortcut was dead.
   /// Menu key equivalents are matched before the Flutter view sees the key,
@@ -270,6 +271,23 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     // Never terminate here: the window goes away, Pebble keeps running.
     startupVisibilityPending = false
     orderOut(nil)
+  }
+
+  /// When no menu item claims Cmd+W, NSWindow's own key-equivalent
+  /// handling performs a close, which reaches windowShouldClose and can
+  /// terminate the app. Intercept it so Cmd+W always just hides the
+  /// window and Pebble keeps running in the background.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+    if event.type == .keyDown,
+      mods.contains(.command), !mods.contains(.shift),
+      !mods.contains(.option), !mods.contains(.control),
+      event.charactersIgnoringModifiers == "w" {
+      startupVisibilityPending = false
+      orderOut(nil)
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
   }
 
   private func setupStatusItem() {
