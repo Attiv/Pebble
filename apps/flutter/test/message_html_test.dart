@@ -126,6 +126,43 @@ void main() {
     expect(normalizeMessageSelection('x' * 20001)?.runes.length, 20000);
   });
 
+  testWidgets('wheel over an expanded body scrolls the surrounding page', (
+    tester,
+  ) async {
+    final controller = ScrollController();
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: SingleChildScrollView(
+          controller: controller,
+          child: Column(
+            children: [
+              const SizedBox(height: 400),
+              MessageHtmlView(
+                sanitizedHtml: '<p>Safe content</p>',
+                expandToContent: true,
+              ),
+              const SizedBox(height: 2000),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final web = platform.controllers.single;
+    // 两个通道都注册了，滚轮转发脚本也装上了。
+    expect(web.channels.keys, contains('pebbleContentHeight'));
+    expect(web.channels.keys, contains('pebbleScroll'));
+    expect(web.calls, contains('channel:pebbleScroll'));
+    web.channels['pebbleContentHeight']!(const JavaScriptMessage(message: '900'));
+    await tester.pump();
+    expect(controller.offset, 0);
+    web.channels['pebbleScroll']!(const JavaScriptMessage(message: '120'));
+    await tester.pump();
+    expect(controller.offset, greaterThan(0));
+    // 转发只在外层有滚动视图时生效，不改动正文内容。
+    expect(web.document, contains('Safe content'));
+  });
+
   testWidgets('selection translation reads the WebView selection on request', (
     tester,
   ) async {

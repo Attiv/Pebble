@@ -8,6 +8,16 @@ class AppDelegate: FlutterAppDelegate {
     return true
   }
 
+  /// Cmd+W now hides the window and leaves Pebble running in the tray, so a
+  /// Dock click has to bring it back (2026-12-08).
+  override func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    if !flag, let window = mainFlutterWindow as? MainFlutterWindow {
+      window.showForExternalActivation()
+      NSApp.activate(ignoringOtherApps: true)
+    }
+    return true
+  }
+
   override func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
     return true
   }

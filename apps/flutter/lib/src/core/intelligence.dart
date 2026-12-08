@@ -914,26 +914,30 @@ class AiService {
       AiProviderConfig config, String system, String user) async {
     switch (config) {
       case OpenAiCompatibleConfig config:
-        final body = config.mode == LlmMode.completions
-            ? {
-                'model': config.model,
-                'messages': [
-                  {'role': 'system', 'content': system},
-                  {'role': 'user', 'content': user},
-                ],
-              }
-            : {
-                'model': config.model,
-                'instructions': system,
-                'input': user,
-              };
+        if (config.mode == LlmMode.completions) {
+          return _completeChat(config, system, user);
+        }
         final json = await _postJson(
-            chatUrl(config.endpoint, config.mode), config.apiKey, body);
+          chatUrl(config.endpoint, config.mode),
+          config.apiKey,
+          {
+            'model': config.model,
+            'instructions': system,
+            'input': user,
+          },
+        );
+        final String text;
         try {
-          return extractLlmContentOrError(config.mode, json);
+          text = extractLlmContentOrError(config.mode, json);
         } on LlmNoContentError catch (e) {
           throw AiException(e.message);
         }
+        // Some OpenAI-compatible gateways accept /responses but ignore
+        // `input`, so the model only sees the instructions and answers
+        // "no email was provided". Retry once over chat/completions,
+        // which every compatible gateway understands.
+        if (!looksLikeMissingInput(text)) return text;
+        return _completeChat(config, system, user);
       case GenericAiConfig config:
         final body = <String, dynamic>{
           config.promptParam: '$system\n\n$user',
@@ -943,6 +947,29 @@ class AiService {
         final json = await _postJson(config.endpoint, config.apiKey, body);
         final value = resolveJsonPath(json, config.resultPath);
         return value is String ? value : '';
+    }
+  }
+
+  Future<String> _completeChat(
+    OpenAiCompatibleConfig config,
+    String system,
+    String user,
+  ) async {
+    final json = await _postJson(
+      chatUrl(config.endpoint, LlmMode.completions),
+      config.apiKey,
+      {
+        'model': config.model,
+        'messages': [
+          {'role': 'system', 'content': system},
+          {'role': 'user', 'content': user},
+        ],
+      },
+    );
+    try {
+      return extractLlmContentOrError(LlmMode.completions, json);
+    } on LlmNoContentError catch (e) {
+      throw AiException(e.message);
     }
   }
 
@@ -985,6 +1012,20 @@ class AiService {
 // ---------------------------------------------------------------------------
 // Encrypted settings + session face (pebble-mail intelligence/).
 // ---------------------------------------------------------------------------
+
+/// True when a reply shows the model never received the text we sent.
+bool looksLikeMissingInput(String text) {
+  final lower = text.toLowerCase();
+  if (lower.contains('no email was provided') ||
+      lower.contains('no content was provided') ||
+      lower.contains('no text was provided') ||
+      lower.contains('nothing to summarize') ||
+      lower.contains('nothing to summarise')) {
+    return true;
+  }
+  return lower.contains('please paste') &&
+      (lower.contains('summar') || lower.contains('translat'));
+}
 
 String truncateChars(String text, int limit) {
   if (text.runes.length <= limit) return text;

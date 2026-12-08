@@ -237,11 +237,12 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     makeKeyAndOrderFront(nil)
   }
 
-  /// Cmd+W closes Pebble (2026-12-08).
+  /// Cmd+W hides Pebble to the tray instead of quitting (2026-12-08).
   ///
   /// The bundled MainMenu.xib has no Close item, so the shortcut was dead.
   /// Menu key equivalents are matched before the Flutter view sees the key,
-  /// so this works even while a text field has focus.
+  /// so this works even while a text field has focus. Hiding keeps the app
+  /// running for sync and notifications; quit stays on Cmd+Q and the tray.
   private func installCloseMenuItem() {
     guard let mainMenu = NSApp.mainMenu else { return }
     let item = NSMenuItem(
@@ -263,10 +264,12 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     }
   }
 
-  private static let closeMenuTitle = "Close Pebble"
+  private static let closeMenuTitle = "Hide Pebble"
 
   @objc private func closeFromMenu() {
-    NSApplication.shared.terminate(nil)
+    // Never terminate here: the window goes away, Pebble keeps running.
+    startupVisibilityPending = false
+    orderOut(nil)
   }
 
   private func setupStatusItem() {

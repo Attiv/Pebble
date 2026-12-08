@@ -242,6 +242,12 @@ class MessageHtmlViewState extends State<MessageHtmlView> {
           onMessageReceived: (message) =>
               _applyMeasuredHeight(message.message, request),
         );
+        // 正文撑高后 WebView 自身没有可滚的内容，鼠标在正文上时滚轮会被它吃掉，
+        // 外层页面就滚不动了。把滚轮与翻页键的增量转发给外层滚动视图。
+        await controller.addJavaScriptChannel(
+          'pebbleScroll',
+          onMessageReceived: (message) => _applyWheel(message.message),
+        );
       } catch (_) {
         // 平台不支持 JS 通道时退回到一次性测量，正文仍会撑高。
       }
@@ -359,6 +365,7 @@ class MessageHtmlViewState extends State<MessageHtmlView> {
     if (!mounted || request != _request || !_inScrollView) return;
     try {
       await controller.runJavaScript(_heightObserverScript);
+      await controller.runJavaScript(_wheelForwardScript);
     } catch (_) {
       // The one-shot measurements below still apply.
     }
@@ -370,6 +377,22 @@ class MessageHtmlViewState extends State<MessageHtmlView> {
     if (value == null || value <= 0) return;
     final height = value.clamp(120.0, 200000.0);
     if (_contentHeight != height) setState(() => _contentHeight = height);
+  }
+
+  /// 把 WebView 里的滚轮／翻页增量交给外层滚动视图（2026-12-08）。
+  void _applyWheel(String raw) {
+    if (!mounted || !_inScrollView) return;
+    final delta = double.tryParse(raw.trim());
+    if (delta == null || delta == 0) return;
+    final scrollable = Scrollable.maybeOf(context);
+    if (scrollable == null) return;
+    final position = scrollable.position;
+    if (!position.hasPixels) return;
+    try {
+      position.pointerScroll(delta);
+    } catch (_) {
+      // 视图正在销毁或滚动位置已失效时忽略这一帧。
+    }
   }
 
   /// Read the user's current selection from the WebView body and hand
@@ -706,6 +729,45 @@ const _heightObserverScript = r'''
   setTimeout(report, 400);
   setTimeout(report, 1200);
   setTimeout(report, 3000);
+})();
+''';
+
+/// 滚轮／翻页键转发脚本：正文撑高后 WebView 自己滚不动，
+/// 这里拦下增量交给外层页面滚动，避免「必须把鼠标移到正文外才能滚」。
+const _wheelForwardScript = r'''
+(function () {
+  if (window.__pebbleWheelWatch) return;
+  window.__pebbleWheelWatch = true;
+  function send(delta) {
+    if (delta && window.pebbleScroll) window.pebbleScroll.postMessage(String(delta));
+  }
+  window.addEventListener('wheel', function (e) {
+    if (!window.pebbleScroll) return;
+    if (e.ctrlKey) return; // 捏合缩放交给系统
+    var dy = e.deltaY;
+    if (e.deltaMode === 1) dy *= 16;
+    else if (e.deltaMode === 2) dy *= window.innerHeight;
+    e.preventDefault();
+    send(dy);
+  }, { passive: false });
+  window.addEventListener('keydown', function (e) {
+    if (!window.pebbleScroll || e.metaKey || e.ctrlKey || e.altKey) return;
+    var page = window.innerHeight * 0.9;
+    var dy = 0;
+    switch (e.key) {
+      case 'ArrowUp': dy = 40; break;
+      case 'ArrowDown': dy = -40; break;
+      case 'PageUp': dy = page; break;
+      case 'PageDown': dy = -page; break;
+      case ' ':
+      case 'Spacebar': dy = e.shiftKey ? page : -page; break;
+      case 'Home': dy = 1e7; break;
+      case 'End': dy = -1e7; break;
+      default: return;
+    }
+    e.preventDefault();
+    send(dy);
+  });
 })();
 ''';
 

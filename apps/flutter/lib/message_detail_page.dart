@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
+// SelectableText has no Cupertino export in the pinned SDK.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' show SelectableText;
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'attachment_export.dart';
@@ -18,9 +21,9 @@ import 'pebble_tokens.dart';
 import 'message_move_sheet.dart';
 import 'message_tools_page.dart';
 import 'meeting_invitation_page.dart';
-import 'assistant_page.dart';
 import 'meeting_invitation_card.dart';
 import 'profile_accounts.dart';
+import 'reader_language_preferences.dart';
 import 'reading_theme_preferences.dart';
 import 'remote_image_preferences.dart';
 import 'rust_api.dart';
@@ -174,6 +177,10 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
   bool? _desiredRead;
   bool? _desiredStar;
   MailFlagUpdate? _flagState;
+  // 内联的 AI 摘要／翻译面板（2026-12-08）：不再跳转到独立页面。
+  _ReaderAssistantRequest? _assistant;
+  var _assistantGeneration = 0;
+
   // Keep native document and in-flight attachment export alive across layouts.
   final _bodyKey = GlobalKey<MessageHtmlViewState>();
   final _controlsKey = GlobalKey();
@@ -263,7 +270,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
     } else if (matches(MailShortcut.summarize) &&
         widget.actions != null &&
         widget.profileDirectory != null) {
-      unawaited(_openAssistant(summarize: true));
+      _openAssistant(summarize: true);
     } else if (matches(MailShortcut.translateSelection) &&
         widget.actions != null &&
         widget.profileDirectory != null) {
@@ -1325,49 +1332,22 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
     }
   }
 
-  Future<void> _openAssistant({required bool summarize}) async {
+  /// 在详情页里直接打开摘要／翻译面板，不再跳转到独立页面。
+  void _openAssistant({required bool summarize, String? text}) {
     final actions = widget.actions;
     final directory = widget.profileDirectory;
     if (actions == null || directory == null || _mailBusy) return;
-    final source = _detail;
-    await Navigator.of(context, rootNavigator: true).push<void>(
-      CupertinoPageRoute(
-        builder: (_) => AssistantPage(
-          directory: directory,
-          actions: actions,
-          accountId: widget.accountId,
-          folderId: widget.folderId,
-          messageId: widget.messageId,
-          initialSummarize: summarize,
-          isCurrent: () => mounted && identical(_detail, source),
-        ),
+    setState(
+      () => _assistant = _ReaderAssistantRequest(
+        summarize: summarize,
+        text: text,
+        generation: ++_assistantGeneration,
       ),
     );
   }
 
   void _openSelectionAssistant(String text) {
-    unawaited(_openSelectionAssistantPage(text));
-  }
-
-  Future<void> _openSelectionAssistantPage(String text) async {
-    final actions = widget.actions;
-    final directory = widget.profileDirectory;
-    if (actions == null || directory == null || _mailBusy) return;
-    final source = _detail;
-    await Navigator.of(context, rootNavigator: true).push<void>(
-      CupertinoPageRoute(
-        builder: (_) => AssistantPage(
-          directory: directory,
-          actions: actions,
-          accountId: widget.accountId,
-          folderId: widget.folderId,
-          originalText: text,
-          initialAction: AssistantAction.translate,
-          previewOnly: true,
-          isCurrent: () => mounted && identical(_detail, source),
-        ),
-      ),
-    );
+    _openAssistant(summarize: false, text: text);
   }
 
   Future<void> _translateSelectionOrMessage() async {
@@ -1375,8 +1355,33 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
     final translated =
         await _bodyKey.currentState?.translateCurrentSelection() ?? false;
     if (!translated && mounted) {
-      await _openAssistant(summarize: false);
+      _openAssistant(summarize: false);
     }
+  }
+
+  Widget? _assistantPanel() {
+    final request = _assistant;
+    final actions = widget.actions;
+    final directory = widget.profileDirectory;
+    if (request == null || actions == null || directory == null) return null;
+    final source = _detail;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+      child: _ReaderAssistantPanel(
+        key: ValueKey('reader-assistant-${request.generation}'),
+        directory: directory,
+        actions: actions,
+        accountId: widget.accountId,
+        folderId: widget.folderId,
+        messageId: widget.messageId,
+        summarize: request.summarize,
+        text: request.text,
+        isCurrent: () => mounted && identical(_detail, source),
+        onClose: () {
+          if (mounted) setState(() => _assistant = null);
+        },
+      ),
+    );
   }
 
   Future<void> _showPrivacy(MessageDetail detail) async {
@@ -1683,6 +1688,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     header(MessageHeaderSection.subject),
+                    ?_assistantPanel(),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -1730,6 +1736,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                         _actionToolbar(detail, chinese),
                       ?invitation,
                       controls,
+                      ?_assistantPanel(),
                     ],
                   ),
                 ),
@@ -1785,7 +1792,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                     label: chinese ? 'AI 摘要' : 'AI summary',
                     onPressed: _mailBusy
                         ? null
-                        : () => unawaited(_openAssistant(summarize: true)),
+                        : () => _openAssistant(summarize: true),
                   ),
                 if (widget.actions != null && widget.profileDirectory != null)
                   _detailChip(
@@ -2232,6 +2239,386 @@ class _MessageControls extends StatelessWidget {
           Container(
             height: 0.5,
             color: CupertinoColors.separator.resolveFrom(context),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 一次摘要／翻译请求（详情页内联面板，2026-12-08）。
+class _ReaderAssistantRequest {
+  const _ReaderAssistantRequest({
+    required this.summarize,
+    required this.generation,
+    this.text,
+  });
+
+  final bool summarize;
+
+  /// 选区文本；为 null 时处理整封邮件。
+  final String? text;
+
+  /// 每次打开自增，用作面板的 key，保证重开时重新执行。
+  final int generation;
+}
+
+/// 详情页里的 AI 摘要／翻译面板。
+///
+/// 以前点「AI 摘要」或「翻译」会跳到一个独立页面，正文被整个顶掉；
+/// 现在结果直接显示在邮件正文上方，可复制、可重试、可关闭。
+class _ReaderAssistantPanel extends StatefulWidget {
+  const _ReaderAssistantPanel({
+    super.key,
+    required this.directory,
+    required this.actions,
+    required this.accountId,
+    required this.folderId,
+    required this.messageId,
+    required this.summarize,
+    required this.text,
+    required this.isCurrent,
+    required this.onClose,
+  });
+
+  final String directory;
+  final ProfileMailActions actions;
+  final String accountId;
+  final String? folderId;
+  final String messageId;
+  final bool summarize;
+  final String? text;
+  final bool Function() isCurrent;
+  final VoidCallback onClose;
+
+  @override
+  State<_ReaderAssistantPanel> createState() => _ReaderAssistantPanelState();
+}
+
+class _ReaderAssistantPanelState extends State<_ReaderAssistantPanel> {
+  final _preferences = ReaderLanguagePreferences();
+
+  var _targetLang = 'zh';
+  var _languageChosen = false;
+  var _busy = false;
+  var _bilingual = true;
+  var _copied = false;
+  String? _error;
+  AssistantResult? _result;
+
+  bool get _zh => Localizations.localeOf(context).languageCode == 'zh';
+  bool get _current => mounted && widget.isCurrent();
+  bool get _reader => widget.text == null;
+
+  /// 只有摘要能用「原文」；翻译必须给一个具体的目标语言。
+  List<(String, String, String)> get _languageOptions =>
+      widget.summarize ? readerSummaryLanguageOptions : readerLanguageOptions;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      await _restoreLanguage();
+      if (mounted) unawaited(_run());
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 设置里没选过时，默认用与界面相反的语言，避免「中文界面翻译成中文」。
+    // 不能在 initState 里读 Localizations（那时还不能建立依赖）。
+    if (_languageChosen) return;
+    _languageChosen = true;
+    _targetLang = _zh ? 'en' : 'zh';
+  }
+
+  /// 语言在「设置 › AI 助手设置 / 翻译服务设置」里配；这里只读取。
+  /// 没配过或存的值已不在选项里就用默认值。
+  Future<void> _restoreLanguage() async {
+    final stored = await _preferences.load(summarize: widget.summarize);
+    if (!mounted || stored == null) return;
+    if (!_languageOptions.any((option) => option.$1 == stored)) return;
+    setState(() => _targetLang = stored);
+  }
+
+  Future<void> _run() async {
+    if (_busy || !_current) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _copied = false;
+    });
+    try {
+      // 点一下就直接执行：不再弹「发送到所选服务？」或「允许编辑资料库？」。
+      // 只在需要时静默取得资料库授权；失败才在面板里报错。
+      if (!widget.actions.authorized) {
+        final granted = await widget.actions.authorize(
+          expectedDirectory: widget.directory,
+        );
+        if (!granted || !_current) {
+          setState(
+            () => _error = _zh
+                ? '无法打开资料库，请关闭正在使用同一资料库的其他客户端后重试。'
+                : 'The profile could not be opened. Close other clients using it, then retry.',
+          );
+          return;
+        }
+      }
+      final settings = await widget.actions.intelligenceSettings(
+        directory: widget.directory,
+        isCurrent: () => _current,
+      );
+      if (!_current) return;
+      final usesTranslate = _reader
+          ? !widget.summarize
+          : settings.ai?.enabled != true;
+      final config = usesTranslate ? settings.translate : settings.ai;
+      if (config == null || !config.enabled) {
+        throw StateError('Service unavailable');
+      }
+      final result = _reader
+          ? await widget.actions.readerIntelligence(
+              directory: widget.directory,
+              accountId: widget.accountId,
+              folderId: widget.folderId,
+              messageId: widget.messageId,
+              summarize: widget.summarize,
+              targetLang: _targetLang,
+              isCurrent: () => _current,
+            )
+          : await widget.actions.assistCompose(
+              directory: widget.directory,
+              accountId: widget.accountId,
+              request: ComposeAssistantRequest(
+                action: AssistantAction.translate,
+                text: widget.text!,
+                fromLang: 'auto',
+                toLang: _targetLang,
+                tone: AssistantTone.neutral,
+                length: AssistantLength.medium,
+              ),
+              isCurrent: () => _current,
+            );
+      if (_current) setState(() => _result = result);
+    } catch (_) {
+      if (_current) {
+        setState(
+          () => _error = _zh
+              ? '操作未完成。请在「设置 › AI / 翻译」里启用服务后重试。'
+              : 'The action did not finish. Enable a service in Settings › AI / Translate, then retry.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _copy() async {
+    final text = _result?.text;
+    if (text == null || text.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) setState(() => _copied = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = PebbleColors.text.resolveFrom(context);
+    final secondary = PebbleColors.textSecondary.resolveFrom(context);
+    final tertiary = PebbleColors.textTertiary.resolveFrom(context);
+    final hair = PebbleColors.border.resolveFrom(context);
+    final result = _result;
+    final title = widget.summarize
+        ? (_zh ? 'AI 摘要' : 'AI summary')
+        : (_zh ? '翻译' : 'Translation');
+    return Container(
+      decoration: BoxDecoration(
+        color: PebbleColors.card.resolveFrom(context),
+        border: Border.all(color: hair),
+        borderRadius: BorderRadius.circular(PebbleRadius.card),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 标题行
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+            child: Row(
+              children: [
+                Icon(
+                  widget.summarize
+                      ? CupertinoIcons.sparkles
+                      : CupertinoIcons.globe,
+                  size: 16,
+                  color: PebbleColors.accent,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: ink,
+                    ),
+                  ),
+                ),
+                // 语言在设置里配；这里只显示当前用的哪种，不在阅读中临时改。
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: Text(
+                    readerLanguageName(_targetLang, chinese: _zh),
+                    key: const ValueKey('reader-assistant-language'),
+                    style: TextStyle(fontSize: 12, color: secondary),
+                  ),
+                ),
+                if (_busy)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: CupertinoActivityIndicator(
+                      // 确认弹层盖住时暂停，避免动画永不静止。
+                      animating: ModalRoute.isCurrentOf(context) ?? true,
+                    ),
+                  ),
+                CupertinoButton(
+                  key: const ValueKey('reader-assistant-close'),
+                  padding: const EdgeInsets.all(6),
+                  minimumSize: const Size(0, 0),
+                  onPressed: _busy ? null : widget.onClose,
+                  child: Icon(
+                    CupertinoIcons.xmark,
+                    size: 15,
+                    color: tertiary,
+                    semanticLabel: _zh ? '关闭' : 'Close',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(height: 0.5, color: hair),
+          // 结果区
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            child: _error != null
+                ? Text(
+                    _error!,
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.5,
+                      color: PebbleColors.danger,
+                    ),
+                  )
+                : result == null
+                ? Text(
+                    _busy
+                        ? (_zh ? '正在生成…' : 'Working…')
+                        : (_zh ? '尚未生成结果。' : 'No result yet.'),
+                    style: TextStyle(fontSize: 14, color: secondary),
+                  )
+                : _bilingual && result.segments.isNotEmpty
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final segment in result.segments)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                segment.source,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  height: 1.5,
+                                  color: tertiary,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              // SelectableText 没有 Cupertino 导出。
+                              // ignore: deprecated_member_use
+                              SelectableText(
+                                segment.target,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  height: 1.6,
+                                  color: ink,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  )
+                : // ignore: deprecated_member_use
+                  SelectableText(
+                    result.text,
+                    style: TextStyle(
+                      fontSize: 15,
+                      height: 1.6,
+                      color: ink,
+                    ),
+                  ),
+          ),
+          // 操作行
+          Container(height: 0.5, color: hair),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Row(
+              children: [
+                CupertinoButton(
+                  key: const ValueKey('reader-assistant-retry'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  minimumSize: const Size(0, 0),
+                  onPressed: _busy ? null : () => unawaited(_run()),
+                  child: Text(
+                    _zh ? '重新生成' : 'Regenerate',
+                    style: TextStyle(fontSize: 14, color: secondary),
+                  ),
+                ),
+                if (result != null && result.segments.isNotEmpty)
+                  CupertinoButton(
+                    key: const ValueKey('reader-assistant-bilingual'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    minimumSize: const Size(0, 0),
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() => _bilingual = !_bilingual),
+                    child: Text(
+                      _bilingual
+                          ? (_zh ? '只看译文' : 'Translation only')
+                          : (_zh ? '双语对照' : 'Bilingual'),
+                      style: TextStyle(fontSize: 14, color: secondary),
+                    ),
+                  ),
+                const Spacer(),
+                CupertinoButton(
+                  key: const ValueKey('reader-assistant-copy'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  minimumSize: const Size(0, 0),
+                  onPressed: result == null || _busy ? null : _copy,
+                  child: Text(
+                    _copied
+                        ? (_zh ? '已复制' : 'Copied')
+                        : (_zh ? '复制' : 'Copy'),
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: result == null ? tertiary : PebbleColors.accent,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),

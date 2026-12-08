@@ -89,6 +89,9 @@ This fork shares `v0.1.5` with upstream and has diverged since. Everything below
 - A separate AI configuration (Settings › AI), isolated from the translation engine: its own provider, key, and storage. OpenAI-compatible, or a generic request/response shape for anything else.
 - A summary card in the reader, in the interface language or one you pick, with copy and retry.
 - A compose-side assistant: rewrite to a tone and length, proofread, draft, and translate. Every result opens in a review dialog before it touches the body.
+- In the Flutter reader, summary and translation open as a panel inside the message itself — bilingual view, copy, regenerate, close — instead of pushing a separate page over the mail.
+- The language of both is set in Settings › AI assistant settings / Translation settings: Chinese, English, Japanese, Korean, plus "Original" for summaries (stay in the language of the mail). The reader just runs with it and shows which language it used.
+- Those two service settings pages were rebuilt: provider, model and language are tap-to-pick chips, and the save button with its result message sits pinned at the bottom instead of at the end of a long form. Unsaved edits mark the button, and a save either succeeds or says why it failed, right there.
 
 ### Reading
 
@@ -115,9 +118,9 @@ This fork shares `v0.1.5` with upstream and has diverged since. Everything below
 - Mail rows lead with a sender monogram in the account colour and tint their background while unread; narrow screens get two-line previews and 16pt text, while desktop keeps the compact metrics.
 - Swiping a row left on iOS and Android reveals archive, star and delete; desktop keeps the hover actions.
 - The message list groups into Today, Yesterday and Earlier, each header carrying its unread count.
-- `Cmd+W` closes Pebble, and the app icon badge refreshes from the stored unread count at launch and whenever the window comes forward, so it no longer waits for a sync to finish.
+- `Cmd+W` hides Pebble to the tray instead of quitting — it keeps syncing and notifying; quit stays on `Cmd+Q` and the tray menu. The app icon badge refreshes from the stored unread count at launch and whenever the window comes forward, so it no longer waits for a sync to finish.
 - New mail raises a system notification; the first run turns it on (you still have to allow it in System Settings) and Settings › Notifications turns it off again.
-- The message body sizes itself to its content, so the whole reader page scrolls as one surface instead of the body scrolling inside its own frame.
+- The message body sizes itself to its content, so the whole reader page scrolls as one surface instead of the body scrolling inside its own frame; the wheel and page keys are handed to the page, so pointing at the body still scrolls.
 
 ### Accounts and network
 
