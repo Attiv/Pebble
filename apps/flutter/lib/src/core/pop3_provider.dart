@@ -201,6 +201,7 @@ class _LineReader {
   }
 
   Future<void> cancel() => _subscription.cancel();
+  void pauseForTls() => _subscription.pause();
 
   /// One line as bytes, or null when the connection closed with an
   /// empty buffer.
@@ -365,15 +366,17 @@ class Pop3Provider implements Pop3SyncProvider {
           var session = _Pop3Session(socket, _LineReader(socket));
           await session.readStatus('POP3 read status');
           await session.command('STLS', 'POP3 read status');
-          // The plain reader must release the socket before the TLS
-          // upgrade subscribes to it; no bytes may be in flight after
-          // the STLS +OK.
-          await session._reader.cancel();
-          final secure = await SecureSocket.secure(
-            socket,
-            host: config.host,
-            onBadCertificate: _badCertificate,
-          );
+          // Keep the TCP read side open until secure() takes ownership.
+          // Cancelling here terminates the TLS handshake before authentication.
+          session._reader.pauseForTls();
+          late final SecureSocket secure;
+          try {
+            secure = await SecureSocket.secure(socket, host: config.host,
+                onBadCertificate: _badCertificate);
+          } catch (_) {
+            socket.destroy();
+            rethrow;
+          }
           session = _Pop3Session(secure, _LineReader(secure));
           await session.login(config.username, config.password);
           return session;

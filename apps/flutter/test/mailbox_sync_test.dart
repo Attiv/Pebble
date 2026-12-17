@@ -175,6 +175,26 @@ void main() {
     expect(find.textContaining('Sync did not finish.'), findsOneWidget);
   });
 
+  testWidgets('a pending mailbox does not lock another account', (tester) async {
+    final actions = _SyncActions()..enabled = true;
+    addTearDown(actions.dispose);
+    await show(tester, actions, width: 1100);
+    await tap(tester, workRow);
+    final workDone = actions.pending = Completer<void>();
+    await tap(tester, sync);
+    await tap(tester, personalRow);
+    expect(tester.widget<CupertinoButton>(sync).onPressed, isNotNull);
+    final personalDone = actions.pending = Completer<void>();
+    await tap(tester, sync);
+    workDone.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<CupertinoButton>(sync).onPressed, isNull);
+    personalDone.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Mailbox synced.'), findsOneWidget);
+    expect(actions.calls.map((call) => call.$2), ['work', 'personal']);
+  });
+
   testWidgets('sync progress wraps in narrow Chinese dark large text', (
     tester,
   ) async {

@@ -1,7 +1,7 @@
 /// SMTP sending; port of crates/pebble-mail/src/smtp.rs. The
-/// message build mirrors lettre's structure (multipart/alternative
-/// always, text/html falling back to the text body; multipart/
-/// mixed wrapper when attachments exist) and the transport speaks
+/// message sends a text/plain body or multipart/alternative for
+/// explicitly provided HTML; attachments add a multipart/mixed wrapper.
+/// The transport speaks
 /// SMTP over dart:io sockets: implicit TLS, required STARTTLS, or
 /// plain; PLAIN/LOGIN auth, or XOAUTH2 when the stored password is
 /// an access token. SOCKS5 proxy settings are parsed but not
@@ -89,25 +89,6 @@ String smtpMimeTypeFromExtension(String ext) {
     'eml' => 'message/rfc822',
     _ => 'application/octet-stream',
   };
-}
-
-String _encodeHeaderText(String value) {
-  final isAscii = value.codeUnits.every((c) => c >= 0x20 && c < 0x7f);
-  if (isAscii) return value;
-  final words = <String>[];
-  var chunk = <int>[];
-  for (final rune in value.runes) {
-    final bytes = utf8.encode(String.fromCharCode(rune));
-    if (chunk.isNotEmpty && chunk.length + bytes.length > 45) {
-      words.add('=?utf-8?b?${base64Encode(chunk)}?=');
-      chunk = <int>[];
-    }
-    chunk.addAll(bytes);
-  }
-  if (chunk.isNotEmpty) {
-    words.add('=?utf-8?b?${base64Encode(chunk)}?=');
-  }
-  return words.join('\r\n ');
 }
 
 bool _isPlainTextBody(String body) {
@@ -206,7 +187,6 @@ List<int> buildSmtpMessage({
   for (final a in bcc) {
     validateRecipient('bcc', a);
   }
-  validateHeaderValue('Subject', subject);
   if (inReplyTo != null) validateHeaderValue('In-Reply-To', inReplyTo);
 
   final out = StringBuffer();
@@ -214,37 +194,37 @@ List<int> buildSmtpMessage({
   out.write('To: ${to.join(', ')}\r\n');
   if (cc.isNotEmpty) out.write('Cc: ${cc.join(', ')}\r\n');
   if (bcc.isNotEmpty) out.write('Bcc: ${bcc.join(', ')}\r\n');
-  out.write('Subject: ${_encodeHeaderText(subject)}\r\n');
+  out.write(subjectHeader(subject));
   if (inReplyTo != null) out.write('In-Reply-To: $inReplyTo\r\n');
   out.write('Date: ${_formatDate(date ?? DateTime.now())}\r\n');
   out.write('MIME-Version: 1.0\r\n');
   assert(senderParts.address == from.address.trim());
 
-  final altBoundary = newMimeBoundary('pebble-alt-boundary');
-  final (textEncoding, textBody) = _encodeTextPart(bodyText);
-  final (htmlEncoding, htmlBody) = _encodeTextPart(bodyHtml ?? bodyText);
-  String alternative() {
-    final part = StringBuffer();
-    part.write('Content-Type: multipart/alternative; boundary="$altBoundary"\r\n\r\n');
-    part.write('--$altBoundary\r\n');
-    part.write('Content-Type: text/plain; charset=utf-8\r\n');
-    part.write('Content-Transfer-Encoding: $textEncoding\r\n\r\n');
-    part.write('$textBody\r\n');
-    part.write('--$altBoundary\r\n');
-    part.write('Content-Type: text/html; charset=utf-8\r\n');
-    part.write('Content-Transfer-Encoding: $htmlEncoding\r\n\r\n');
-    part.write('$htmlBody\r\n');
-    part.write('--$altBoundary--\r\n');
-    return part.toString();
+  String textPart(String subtype, String body) {
+    final (encoding, encoded) = _encodeTextPart(body);
+    return 'Content-Type: text/$subtype; charset=utf-8\r\n'
+        'Content-Transfer-Encoding: $encoding\r\n\r\n'
+        '$encoded\r\n';
   }
 
+  final plainPart = textPart('plain', bodyText);
+  String messageBody() {
+    if (bodyHtml == null || bodyHtml.trim().isEmpty) return plainPart;
+    final boundary = newMimeBoundary('pebble-alt-boundary');
+    return 'Content-Type: multipart/alternative; boundary="$boundary"\r\n\r\n'
+        '--$boundary\r\n$plainPart'
+        '--$boundary\r\n${textPart('html', bodyHtml)}'
+        '--$boundary--\r\n';
+  }
+
+
   if (attachmentPaths.isEmpty) {
-    out.write(alternative());
+    out.write(messageBody());
   } else {
     final mixedBoundary = newMimeBoundary('pebble-mixed-boundary');
     out.write('Content-Type: multipart/mixed; boundary="$mixedBoundary"\r\n\r\n');
     out.write('--$mixedBoundary\r\n');
-    out.write(alternative());
+    out.write(messageBody());
     for (final pathStr in attachmentPaths) {
       final base = pathStr.split(RegExp(r'[/\\]')).last;
       final filename = base.isEmpty ? 'attachment' : base;
@@ -370,12 +350,20 @@ class _SmtpSession {
   }
 
   Future<void> upgradeToTls(String host, bool acceptInvalidCerts) async {
-    await _subscription.cancel();
-    final secure = await SecureSocket.secure(
-      _socket,
-      host: host,
-      onBadCertificate: acceptInvalidCerts ? (_) => true : null,
-    );
+    // Cancellation closes the TCP read side. Pause until secure() takes
+    // ownership of the existing socket; never retry on cleartext.
+    _subscription.pause();
+    late final SecureSocket secure;
+    try {
+      secure = await SecureSocket.secure(
+        _socket,
+        host: host,
+        onBadCertificate: acceptInvalidCerts ? (_) => true : null,
+      );
+    } catch (_) {
+      _socket.destroy();
+      rethrow;
+    }
     _socket = secure;
     _buffer.clear();
     _lines.clear();

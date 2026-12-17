@@ -1,11 +1,14 @@
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+
+import 'pebble_form.dart';
 import 'package:flutter/foundation.dart';
 
+import 'pebble_secondary.dart';
+import 'pebble_touch.dart';
 import 'mail_actions.dart';
 import 'rust_api.dart';
-import 'pebble_form.dart';
 
 class AccountIdentityEditor extends StatefulWidget {
   const AccountIdentityEditor({
@@ -162,22 +165,21 @@ class _AccountIdentityEditorState extends State<AccountIdentityEditor> {
         padding: EdgeInsets.only(bottom: keyboard),
         child: SafeArea(
           child: Center(
-            heightFactor: 1,
+            heightFactor: PebbleTouch.enabled ? 1 : null,
             child: ConstrainedBox(
               constraints: BoxConstraints(
                 maxWidth: 600,
                 maxHeight: (MediaQuery.sizeOf(context).height - keyboard) * .85,
               ),
-              child: CupertinoPopupSurface(
+              child: PebbleEditorSurface(settings: true,
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.all(20),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      PebbleFormTitle(
-  zh ? '验证邮箱身份' : 'Verify mailbox',
-),
+                      PebbleEditorHeading(
+  zh ? '验证邮箱身份' : 'Verify mailbox', section:zh?'账户核对':'Account verification', icon: CupertinoIcons.person_crop_circle),
                       const SizedBox(height: 16),
                       Text(zh ? '当前保存的地址' : 'Saved address'),
                       Text(
@@ -220,7 +222,8 @@ class _AccountIdentityEditorState extends State<AccountIdentityEditor> {
                         Text(
                           zh ? '保存前会再次核验；若地址或身份已改变，请重新验证。' : 'The provider is checked again before saving. Reverify if the address or identity changes.',
                         ),
-                        CupertinoButton.filled(
+                        pebblePrimaryButton(
+                          context,
                           key: const ValueKey('apply-oauth-identity'),
                           onPressed: !_busy && !_mustVerify ? _apply : null,
                           child: Text(

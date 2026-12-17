@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'models.dart';
+import 'ios_read_guard.dart';
+import 'unread_predicate.dart';
 
 /// Read-only Dart port of the pebble-store read paths used by the profile
 /// bootstrap API (P1). Contract: the database must already be at
@@ -23,24 +25,34 @@ class PebbleStore {
       throw StateError('Existing profile database is unavailable');
     }
     final db = sqlite3.open(databasePath, mode: OpenMode.readOnly);
+    try {
+      final permit = IosSqliteReadPermit.current;
+      permit?.install(db);
     db.execute('PRAGMA foreign_keys=ON');
-    db.execute('PRAGMA busy_timeout=5000');
+    db.execute('PRAGMA busy_timeout=${permit == null ? 5000 : 100}');
     final version = db.select('PRAGMA user_version').first.values.first as int;
     if (version != expectedSchemaVersion) {
-      db.dispose();
       throw StateError(
         'Unsupported profile schema version $version (expected $expectedSchemaVersion)',
       );
     }
     return PebbleStore._(db);
+    } catch (_) { db.dispose(); rethrow; }
   }
 
   void close() => _db.dispose();
 
   List<AccountSummary> listAccounts() {
     final rows = _db.select(
-      'SELECT id, email, display_name, provider, account_label, color '
-      'FROM accounts ORDER BY created_at ASC',
+      // Read flags only, never credential blobs. Invalid legacy sync state
+      // must not turn a previously readable account list into an error.
+      "SELECT id, email, display_name, provider, account_label, color, "
+      "CASE WHEN json_valid(sync_state) THEN json_extract(sync_state, '\$.restored_from_backup_at') END IS NOT NULL AS restored, "
+      "CASE WHEN json_valid(sync_state) THEN json_extract(sync_state, '\$.needs_reauth') END IS 1 AS needs_reauth, "
+      "auth_data IS NOT NULL AS has_auth, "
+      "CASE WHEN json_valid(sync_state) THEN json_extract(sync_state, '\$.restore_first_sync_done') END IS 1 AS synced, "
+      "EXISTS(SELECT 1 FROM messages WHERE account_id = accounts.id) AS has_mail "
+      "FROM accounts ORDER BY created_at ASC",
     );
     return [
       for (final row in rows)
@@ -51,6 +63,9 @@ class PebbleStore {
           provider: row['provider'] as String,
           accountLabel: row['account_label'] as String?,
           color: row['color'] as String?,
+          needsReconnectAfterRestore: row['restored'] == 1 && row['needs_reauth'] == 1 && row['has_auth'] == 0,
+          needsFirstSyncAfterRestore: row['restored'] == 1 && row['has_auth'] == 1 &&
+              row['synced'] == 0 && row['has_mail'] == 0,
         ),
     ];
   }
@@ -106,15 +121,7 @@ class PebbleStore {
   Map<String, int> unreadCountsByAccount() {
     final rows = _db.select(
       'SELECT m.account_id AS account_id, COUNT(*) AS n FROM messages m '
-      'WHERE m.is_read = 0 AND m.is_deleted = 0 AND NOT EXISTS ('
-      'SELECT 1 FROM message_folders mf_junk '
-      'JOIN folders f_junk ON f_junk.id = mf_junk.folder_id '
-      'WHERE mf_junk.message_id = m.id '
-      "AND (f_junk.role IN ('trash', 'spam', 'drafts') "
-      "OR f_junk.name IN ('Calendar', 'Contacts', 'Tasks', 'Notes', "
-      "'Journal', '日历', '联系人', '任务', '日记', '注释', '便笺') "
-      "OR f_junk.name LIKE 'Calendar/%' "
-      "OR f_junk.name LIKE '日历/%')) "
+      'WHERE $platformBadgeUnreadWhere '
       'GROUP BY m.account_id',
     );
     return {

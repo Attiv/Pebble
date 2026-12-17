@@ -160,6 +160,10 @@ Uint8List serializeBackup(Map<String, dynamic> backup) {
 // ---------------------------------------------------------------------------
 // Secrets (backup.rs)
 
+class NoMailboxLoginToExport implements Exception {
+  const NoMailboxLoginToExport();
+}
+
 class BackupSecrets {
   BackupSecrets({required this.accountAuth, this.translateConfig});
 
@@ -188,7 +192,9 @@ class BackupSecrets {
 // Core build/restore (backup.rs)
 
 class BackupCoreService {
+  final String? Function()? iosGoogleClient;
   BackupCoreService({
+    this.iosGoogleClient,
     required this.store,
     required this.creds,
     required this.crypto,
@@ -213,9 +219,8 @@ class BackupCoreService {
       final Object? authData;
       try {
         authData = jsonDecode(utf8.decode(decrypted));
-      } catch (error) {
-        throw StateError(
-            'Failed to parse decrypted auth data for ${account.email}: $error');
+      } catch (_) {
+        throw StateError('Saved mailbox login settings could not be read');
       }
       accountAuth.add({
         'account_id': account.id,
@@ -239,6 +244,9 @@ class BackupCoreService {
     backup['kanban_context_notes'] = await loadContextNotes(creds);
     if (secretPassphrase != null) {
       final secrets = await _collectSecrets();
+      if (secrets.isEmpty && (backup['accounts'] as List).isNotEmpty) {
+        throw const NoMailboxLoginToExport();
+      }
       if (!secrets.isEmpty) {
         final encrypted = await encryptWithPassphrase(
           utf8.encode(jsonEncode(secrets.toJson())),
@@ -397,6 +405,14 @@ class BackupCoreService {
     if (secrets != null) {
       for (final auth in secrets.accountAuth) {
         final accountId = auth['account_id'] as String;
+        // Authorization belongs to the OAuth client that issued it. Older Mac
+        // backups lack this binding; restore their inventory, never try their
+        // refresh token as the new iOS client or mark it ready to sync.
+        if (auth['provider'] == 'gmail' && iosGoogleClient != null) {
+          final local = iosGoogleClient!();
+          final data = auth['auth_data'];
+          if (local == null || data is! Map || data['oauth_client_id'] != local) continue;
+        }
         final bytes = utf8.encode(jsonEncode(auth['auth_data']));
         final encrypted = await crypto.encryptFor(
           'accounts.auth_data',
@@ -635,17 +651,30 @@ class BackupSessionService {
 
   BackupPreview previewSettingsBackup(Uint8List data) => previewBackup(data);
 
-  Future<bool> restoreSettingsBackup(
+  Future<({List<String> configuredAccountIds, int needsSignIn})> restoreSettingsBackup(
     Uint8List data,
     String? passphrase,
   ) async {
-    final preview = previewBackup(data);
+    previewBackup(data);
     if (passphrase != null && passphrase.length > 65536) {
       throw MailValidationError('Backup password is too large');
     }
     await stopAllSyncs?.call();
     await core.restoreBackupData(data, passphrase);
-    return preview.hasEncryptedSecrets;
+    // Inspect only local presence, never decrypt accounts just to report readiness.
+    // Encrypted sections can cover a subset of mailboxes or only a translation key.
+    final accounts = _parseBackup(data)['accounts'] as List? ?? const [];
+    final ids = [
+      for (final account in accounts.whereType<Map<String, dynamic>>())
+        account['id'] as String,
+    ];
+    final configured = List<String>.unmodifiable(
+      ids.where(store.hasLocalLoginForBackup),
+    );
+    return (
+      configuredAccountIds: configured,
+      needsSignIn: ids.length - configured.length,
+    );
   }
 
   // --- Auto-backup settings ---

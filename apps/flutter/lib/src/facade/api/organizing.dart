@@ -2,6 +2,7 @@
 // generated API, implemented over lib/src/core. DTO shapes are carried
 // over unchanged so the UI layer compiles and behaves identically.
 import 'dart:async';
+import '../ios_profile_read.dart';
 
 import '../platform_types.dart';
 import '../../core/profile_queries.dart';
@@ -12,7 +13,7 @@ import 'batch.dart';
 Future<List<MessageLabels>> getMessageLabelsBatchFromProfile({
   required String profileDir,
   required List<MailSelection> selection,
-}) async {
+}) => runProfileRead(profileDir, () async {
   if (selection.length > 100) {
     throw 'At most 100 messages can be read at once';
   }
@@ -46,7 +47,7 @@ Future<List<MessageLabels>> getMessageLabelsBatchFromProfile({
   } finally {
     queries.close();
   }
-}
+});
 
 class MailLabel {
   final String id;

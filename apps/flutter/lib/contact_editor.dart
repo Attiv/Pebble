@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
+import 'pebble_secondary.dart';
 import 'mail_actions.dart';
 import 'pebble_form.dart';
 import 'rust_api.dart';
@@ -259,7 +260,7 @@ class _ContactEditorState extends State<ContactEditor> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 600),
           child: CupertinoActionSheet(
-            title: Text(_zh ? '邮箱类型' : 'Email type'),
+            title: PebbleEditorHeading(_zh ? '邮箱类型' : 'Email type',icon:CupertinoIcons.person_crop_circle),
             actions: [
               for (final label in ContactAddressLabel.values)
                 CupertinoActionSheetAction(
@@ -327,7 +328,8 @@ class _ContactEditorState extends State<ContactEditor> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_close());
       },
-      child: CupertinoPageScaffold(
+      child: PebbleWorkspacePage(
+      area: PebbleArea.contacts,
         navigationBar: CupertinoNavigationBar(
           automaticallyImplyLeading: false,
           leading: CupertinoButton(
@@ -361,6 +363,7 @@ class _ContactEditorState extends State<ContactEditor> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+              const PebbleRouteIntro('维护联系人身份与收信地址。', 'Manage this contact’s identity and email addresses.', inset: false),
                     if (_invalid)
                       Text(
                         _zh ? '资料库或编辑权限已变更，请关闭后重新打开。' : 'The profile or editing access changed. Close and reopen this editor.',

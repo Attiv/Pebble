@@ -12,7 +12,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 rusqlite = { workspace = true }
-reqwest = { workspace = true }
+reqwest = { workspace = true, features = ["http2"] }
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 hyper = { version = "1", features = ["http1", "server"] }
@@ -23,6 +23,7 @@ bytes = "1"
 ring = "0.17.14"
 base64 = "0.22"
 sha2 = "0.10"
+subtle = "2.6.1"
 hex = { workspace = true }
 rand = { workspace = true }
 uuid = { workspace = true }

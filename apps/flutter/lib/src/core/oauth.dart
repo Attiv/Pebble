@@ -8,6 +8,8 @@
 library;
 
 import 'dart:convert';
+
+import 'mobile_google_oauth.dart';
 import 'dart:math';
 
 import 'package:cryptography/cryptography.dart';
@@ -86,12 +88,14 @@ class OAuthManager {
     try {
       response = await _client.post(Uri.parse(config.tokenUrl), body: body);
     } catch (e) {
-      throw OAuthException('Refresh failed: $e');
+      throw SignInIssue.network;
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw OAuthException(
-        'Refresh failed: token endpoint returned ${response.statusCode}: ${response.body}',
-      );
+      Object? payload;
+      try { payload = jsonDecode(response.body); } on FormatException { /* Redacted response. */ }
+      if (response.statusCode >= 500 || response.statusCode == 429) throw SignInIssue.network;
+      if (payload is Map && const {'invalid_client','unauthorized_client'}.contains(payload['error'])) throw SignInIssue.configuration;
+      throw SignInIssue.needsReauth;
     }
     final Object? decoded;
     try {
@@ -168,12 +172,14 @@ class OAuthManager {
     try {
       response = await _client.post(Uri.parse(config.tokenUrl), body: body);
     } catch (e) {
-      throw OAuthException('Token exchange failed: $e');
+      throw SignInIssue.network;
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw OAuthException(
-        'Token exchange failed: token endpoint returned ${response.statusCode}: ${response.body}',
-      );
+      Object? body;
+      try { body = jsonDecode(response.body); } on FormatException { /* Non-JSON proxy response. */ }
+      if (response.statusCode >= 500 || response.statusCode == 429) throw SignInIssue.network;
+      if (body is Map && const {'invalid_client','unauthorized_client','redirect_uri_mismatch'}.contains(body['error'])) throw SignInIssue.configuration;
+      throw SignInIssue.denied;
     }
     final Object? decoded;
     try {
@@ -236,6 +242,7 @@ class PkceState {
 /// StoredOAuthAuthData: the OAuth account's encrypted auth blob.
 class StoredOAuthAuthData {
   StoredOAuthAuthData({
+    this.oauthClientId,
     required this.accessToken,
     this.refreshToken,
     this.expiresAt,
@@ -244,6 +251,7 @@ class StoredOAuthAuthData {
     this.proxy,
   });
 
+  final String? oauthClientId;
   String accessToken;
   String? refreshToken;
   int? expiresAt;
@@ -259,6 +267,7 @@ class StoredOAuthAuthData {
       );
 
   Map<String, dynamic> toJson() => {
+        if (oauthClientId != null) 'oauth_client_id': oauthClientId,
         'access_token': accessToken,
         if (refreshToken != null) 'refresh_token': refreshToken,
         if (expiresAt != null) 'expires_at': expiresAt,
@@ -274,6 +283,7 @@ class StoredOAuthAuthData {
     }
     final scopesRaw = json['scopes'];
     return StoredOAuthAuthData(
+      oauthClientId: json['oauth_client_id'] as String?,
       accessToken: access,
       refreshToken: json['refresh_token'] as String?,
       expiresAt: (json['expires_at'] as num?)?.toInt(),
@@ -293,7 +303,8 @@ class ResolvedOAuthAuth {
 }
 
 class OAuthService {
-  OAuthService(this.creds, {http.Client? client}) : _client = client;
+  OAuthService(this.creds, {http.Client? client, this.iosGoogleClient}) : _client = client;
+  final String? Function()? iosGoogleClient;
 
   final CredentialStore creds;
   final http.Client? _client;
@@ -330,6 +341,7 @@ class OAuthService {
         refreshToken: tokens.refreshToken,
         expiresAt: tokens.expiresAt,
         scopes: tokens.scopes,
+        oauthClientId: existing?.oauthClientId,
         proxyMode: existing?.proxyMode ?? AccountProxyMode.inherit,
         proxy: existing?.proxy,
       ),
@@ -365,7 +377,13 @@ class OAuthService {
   ) async {
     final stored = await readStored(accountId);
     if (stored == null) {
+      if (iosGoogleClient != null && creds.store.getFullAccount(accountId)?.provider == 'gmail') throw SignInIssue.needsReauth;
       throw StateError('No auth data found for account $accountId');
+    }
+    if (iosGoogleClient != null && creds.store.getFullAccount(accountId)?.provider == 'gmail') {
+      final local = iosGoogleClient!();
+      if (local == null) throw SignInIssue.configuration;
+      if (stored.oauthClientId != local || ((stored.refreshToken?.isEmpty ?? true) && stored.expiresAt != null && stored.expiresAt! <= nowSeconds())) throw SignInIssue.needsReauth;
     }
     final proxy = await effectiveProxy(stored);
     var tokens = stored.toTokens();
@@ -514,7 +532,7 @@ OAuthMailboxIdentity parseMailboxIdentity(
       'The provider could not confirm the actual mailbox address. The saved account was not changed.',
     );
   }
-  if (provider == 'gmail' && profile['verified_email'] == false) {
+  if (provider == 'gmail' && profile['verified_email'] != true) {
     throw MailValidationError('The mailbox address is not verified');
   }
   final (_, parsedName) = parseUserinfo(provider, profile);
@@ -546,12 +564,10 @@ Future<OAuthMailboxIdentity> fetchMailboxIdentity(
       headers: {'Authorization': 'Bearer ${auth.tokens.accessToken}'},
     );
   } catch (e) {
-    throw SendNetworkError('Mailbox verification failed: $e');
+    throw SignInIssue.network;
   }
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    throw SendNetworkError(
-      'Mailbox verification failed: HTTP ${response.statusCode}',
-    );
+    throw response.statusCode >= 500 || response.statusCode == 429 ? SignInIssue.network : SignInIssue.denied;
   }
   final Object? decoded;
   try {

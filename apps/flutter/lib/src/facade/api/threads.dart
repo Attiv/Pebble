@@ -2,6 +2,7 @@
 // generated API, implemented over lib/src/core. DTO shapes are carried
 // over unchanged so the UI layer compiles and behaves identically.
 import 'dart:async';
+import '../ios_profile_read.dart';
 
 import '../platform_types.dart';
 import '../../core/platform_services.dart';
@@ -17,7 +18,7 @@ Future<MailThreadPage> listThreadsFromProfile({
   String? folderId,
   required int limit,
   required int offset,
-}) async {
+}) => runProfileRead(profileDir, () async {
   if (limit < 1 || limit > 100) {
     throw 'Thread page size must be between 1 and 100';
   }
@@ -25,7 +26,7 @@ Future<MailThreadPage> listThreadsFromProfile({
     throw 'A folder requires a mailbox account';
   }
   final store = openProfileStoreReadOnly(profileDir);
-  final queries = ProfileQueries.openReadOnly(profileDir);
+  final queries = openCompanionQueries(profileDir, store);
   try {
     final folderIds = <String>[];
     if (accountId != null) {
@@ -70,7 +71,7 @@ Future<MailThreadPage> listThreadsFromProfile({
     queries.close();
     store.close();
   }
-}
+});
 
 Future<MessagePage> listThreadMessagesFromProfile({
   required String profileDir,
@@ -79,12 +80,12 @@ Future<MessagePage> listThreadMessagesFromProfile({
   required String threadId,
   required int limit,
   required int offset,
-}) async {
+}) => runProfileRead(profileDir, () async {
   return _threadMessagePage(
     profileDir, accountId, threadId, limit, offset,
     (store) => visibleFolderIds(store, accountId, folderId),
   );
-}
+});
 
 /// The legacy whole-thread scope used by the unified presentation: every
 /// folder of the thread's own account, so replies filed outside the
@@ -96,14 +97,14 @@ Future<MessagePage> listFullThreadMessagesFromProfile({
   required String threadId,
   required int limit,
   required int offset,
-}) async {
+}) => runProfileRead(profileDir, () async {
   return _threadMessagePage(
     profileDir, accountId, threadId, limit, offset,
     (store) => [
       for (final folder in readFolderSummaries(store, accountId)) folder.id,
     ],
   );
-}
+});
 
 class MailThread {
   final String threadId;
@@ -203,7 +204,7 @@ Future<MessagePage> _threadMessagePage(
     throw 'Invalid conversation page';
   }
   final store = openProfileStoreReadOnly(profileDir);
-  final queries = ProfileQueries.openReadOnly(profileDir);
+  final queries = openCompanionQueries(profileDir, store);
   try {
     final visibleIds = visible(store);
     final List<MessageSummaryRow> rows;

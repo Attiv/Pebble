@@ -1,6 +1,8 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
+import 'pebble_secondary.dart';
+import 'pebble_touch.dart';
 import 'pebble_form.dart';
 import 'rust_api.dart';
 
@@ -158,29 +160,28 @@ class _AccountDraftConnectionState extends State<AccountDraftConnection> {
           padding: EdgeInsets.only(bottom: keyboard),
           child: SafeArea(
             child: Center(
-              heightFactor: 1,
+              heightFactor: PebbleTouch.enabled ? 1 : null,
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   maxWidth: 600,
                   maxHeight:
                       (MediaQuery.sizeOf(context).height - keyboard) * .85,
                 ),
-                child: CupertinoPopupSurface(
+                child: PebbleEditorSurface(settings: true,
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(20),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        PebbleFormTitle(
+                        PebbleEditorHeading(
   _smtp
                                 ? (zh
                                       ? '检测草稿发信设置'
                                       : 'Check draft SMTP settings')
                                 : (zh
                                       ? '检测草稿收信设置'
-                                      : 'Check draft incoming settings'),
-),
+                                      : 'Check draft incoming settings'), icon: CupertinoIcons.person_crop_rectangle),
                         const SizedBox(height: 16),
                         if (!_current)
                           Text(
@@ -290,9 +291,9 @@ class _AccountDraftConnectionState extends State<AccountDraftConnection> {
                               ),
                             ),
                           const SizedBox(height: 20),
-                          CupertinoButton.filled(
+                          pebblePrimaryButton(
+                            context,
                             key: const ValueKey('check-account-draft'),
-                            foregroundColor: const Color(0xff1e1e1e),
                             onPressed: _checking ? null : _runCheck,
                             child: Text(
                               _checking

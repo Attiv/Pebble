@@ -1,11 +1,89 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
-import 'pebble_tokens.dart';
+import 'draft_list.dart';
+import 'pebble_secondary.dart';
+import 'pebble_touch.dart';
 
 import 'compose_navigation.dart';
+import 'compose_page.dart' show emptyComposeDraft;
 import 'mail_actions.dart';
 import 'rust_api.dart';
 import 'remote_drafts_page.dart';
+
+/// A folder preview is not a provider draft handle. Only an exact, scoped
+/// local match may skip the provider's draft picker and recovery consent.
+Future<bool> resumeFolderDraft({
+  required BuildContext context,
+  required String directory,
+  required AccountSummary account,
+  required MessagePreview message,
+  required ProfileMailActions actions,
+  required bool Function() isCurrent,
+}) async {
+  if (message.accountId != account.id || !isCurrent()) return true;
+  if (!await authorizeCompose(context, directory, actions) ||
+      !context.mounted ||
+      !isCurrent()) {
+    return true;
+  }
+  final local = await actions.listCompose(
+    directory: directory,
+    accountId: account.id,
+    isCurrent: isCurrent,
+  );
+  if (!context.mounted || !isCurrent() || !actions.authorized) return true;
+  var draft = local.where((d) => d.draftId == message.id).firstOrNull;
+  if (draft == null) {
+    if (!hasServerDrafts(account.provider)) return false;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final recover = await showCupertinoModalPopup<bool>(
+      context: context,
+      builder: (sheet) => CupertinoActionSheet(
+        title: Text(message.subject.isEmpty ? account.email : message.subject),
+        message: Text(
+          zh ? '这封邮件没有可直接编辑的本机草稿。请在服务器草稿中选择原稿，恢复后继续写。' : 'No editable local draft was found. Select the original in Server drafts to recover and edit it.',
+        ),
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () => Navigator.pop(sheet, true),
+            child: Text(zh ? '查找服务器草稿' : 'Find server draft'),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () => Navigator.pop(sheet, false),
+            child: Text(zh ? '预览邮件' : 'Preview message'),
+          ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.pop(sheet),
+          child: Text(zh ? '取消' : 'Cancel'),
+        ),
+      ),
+    );
+    if (!context.mounted || !isCurrent() || recover == null) return true;
+    if (!recover) return false;
+    draft = await Navigator.of(context, rootNavigator: true).push<ComposeDraft>(
+      CupertinoPageRoute(
+        builder: (_) => RemoteDraftsPage(
+          directory: directory,
+          account: account,
+          actions: actions,
+          isCurrent: isCurrent,
+          fromFolder: true,
+        ),
+      ),
+    );
+    if (!context.mounted || !isCurrent() || draft == null) return true;
+  }
+  await openComposePage(
+    context: context,
+    directory: directory,
+    account: account,
+    actions: actions,
+    initial: draft,
+    isCurrent: isCurrent,
+  );
+  return true;
+}
 
 class DraftsPage extends StatefulWidget {
   const DraftsPage({
@@ -126,7 +204,40 @@ class _DraftsPageState extends State<DraftsPage> {
     }
   }
 
-  Future<void> _open(ComposeDraft draft) async {
+  Future<void> _more(ComposeDraft draft) async {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final remove = await showCupertinoModalPopup<bool>(
+      context: context,
+      builder: (sheet) => CupertinoActionSheet(
+        title: Text(
+          draft.subject.isEmpty ? (zh ? '无主题' : 'No subject') : draft.subject,
+        ),
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () => Navigator.pop(sheet, false),
+            child: Text(zh ? '继续写' : 'Continue'),
+          ),
+          CupertinoActionSheetAction(
+            isDestructiveAction: true,
+            onPressed: () => Navigator.pop(sheet, true),
+            child: Text(zh ? '删除草稿' : 'Delete draft'),
+          ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.pop(sheet),
+          child: Text(zh ? '取消' : 'Cancel'),
+        ),
+      ),
+    );
+    if (!_current || remove == null || !_drafts.contains(draft)) return;
+    if (remove) {
+      await _delete(draft);
+    } else {
+      await _open(draft);
+    }
+  }
+
+  Future<void> _open([ComposeDraft? draft]) async {
     if (_working || _loading || !_current) return;
     setState(() => _working = true);
     await openComposePage(
@@ -134,7 +245,7 @@ class _DraftsPageState extends State<DraftsPage> {
       directory: widget.directory,
       account: widget.account,
       actions: widget.actions,
-      initial: draft,
+      initial: draft ?? emptyComposeDraft,
       isCurrent: () => _current,
     );
     if (!mounted) return;
@@ -172,7 +283,13 @@ class _DraftsPageState extends State<DraftsPage> {
         draftId: draft.draftId!,
         isCurrent: () => _current,
       );
-      if (_current) setState(() => _drafts.remove(draft));
+      if (_current) {
+        setState(
+          () => _drafts = _drafts
+              .where((item) => item.draftId != draft.draftId)
+              .toList(),
+        );
+      }
     } catch (_) {
       if (_current) setState(() => _failed = true);
     } finally {
@@ -183,6 +300,8 @@ class _DraftsPageState extends State<DraftsPage> {
   @override
   Widget build(BuildContext context) {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final ready = _current && !_working && !_loading;
+    final server = hasServerDrafts(widget.account.provider);
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) {
@@ -190,129 +309,77 @@ class _DraftsPageState extends State<DraftsPage> {
           _request++;
         }
       },
-      child: CupertinoPageScaffold(
+      child: PebbleWorkspacePage(
+        area: PebbleArea.writing,
         navigationBar: CupertinoNavigationBar(
-          middle: Text(zh ? '草稿' : 'Drafts'),
+          middle: Text(zh ? '草稿箱' : 'Drafts'),
           trailing: CupertinoButton(
             padding: EdgeInsets.zero,
-            foregroundColor: CupertinoColors.label.resolveFrom(context),
-            onPressed: _loading || _working || !_current ? null : _load,
+            onPressed: ready ? _load : null,
             child: Text(zh ? '刷新' : 'Refresh'),
           ),
         ),
         child: SafeArea(
-          child: ListView(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Text(
-                  widget.account.email,
-                  style: const TextStyle(
-                    fontSize: PebbleType.titleLarge,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 6, 20, 4),
-                child: Text(
-                  zh ? '显示此资料库已保存的草稿，远端尚未同步的草稿不会出现在这里。' : 'Shows drafts saved in this profile. Remote drafts that have not synced are not included.',
-                  style: TextStyle(
-                    fontSize: PebbleType.snippet,
-                    color: PebbleColors.textSecondary.resolveFrom(context),
-                  ),
-                ),
-              ),
-              if (widget.account.provider == 'gmail' ||
-                  widget.account.provider == 'outlook' ||
-                  widget.account.provider == 'imap')
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: CupertinoButton(
-                      key: const ValueKey('browse-server-drafts'),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      minimumSize: const Size(0, 30),
-                      borderRadius: BorderRadius.circular(PebbleRadius.pill),
-                      onPressed: !_current || _working || _loading
-                          ? null
-                          : _browseServer,
-                      child: Text(
-                        zh ? '浏览服务器草稿' : 'Browse server drafts',
-                        style: TextStyle(
-                          fontSize: PebbleType.body,
-                          color: PebbleColors.text.resolveFrom(context),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: ListView.builder(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
+                itemCount: _drafts.length + 1,
+                itemBuilder: (context, index) {
+                  if (index == 0) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        DraftSource(
+                          email: widget.account.email,
+                          server: false,
+                          onSwitch: server ? _browseServer : null,
                         ),
-                      ),
-                    ),
-                  ),
-                ),
-              if (_loading || _working)
-                const Center(child: CupertinoActivityIndicator()),
-              if (_failed)
-                Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      zh ? '草稿操作失败，请检查权限后刷新重试。' : 'The draft action failed. Check access, then refresh and retry.',
-                    ),
-                  ),
-                ),
-              if (!_loading && !_failed && _drafts.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Text(zh ? '暂无已保存草稿。' : 'No saved drafts.'),
-                ),
-              if (_drafts.isNotEmpty)
-                CupertinoListSection.insetGrouped(
-                  children: [
-                    for (final draft in _drafts)
-                      CupertinoListTile(
-                        title: Text(
-                          draft.subject.isEmpty
-                              ? (zh ? '无主题' : 'No subject')
-                              : draft.subject,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: PebbleType.body,
-                            fontWeight: FontWeight.w600,
+                        if (_loading || _working)
+                          const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: CupertinoActivityIndicator(),
                           ),
-                        ),
-                        subtitle: Text(
-                          draft.to.join(', '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: PebbleType.snippet),
-                        ),
-                        trailing: CupertinoButton(
-                          padding: EdgeInsets.zero,
-                          minimumSize: const Size(36, 36),
-                          onPressed: _working || _loading || !_current
-                              ? null
-                              : () => _delete(draft),
-                          child: Icon(
-                            CupertinoIcons.trash,
-                            size: 16,
-                            color: CupertinoColors.secondaryLabel.resolveFrom(
-                              context,
+                        if (!_current || _failed)
+                          PebbleTouchState(
+                            icon: CupertinoIcons.exclamationmark_circle,
+                            title: !_current
+                                ? (zh
+                                      ? '编辑权限已更改，请重新打开草稿箱。'
+                                      : 'Access changed. Reopen drafts.')
+                                : (zh ? '草稿操作未完成' : 'Draft action failed'),
+                            actionLabel: ready ? (zh ? '重试' : 'Retry') : null,
+                            onAction: ready ? _load : null,
+                          )
+                        else if (ready && _drafts.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 40),
+                            child: PebbleTouchState(
+                              icon: CupertinoIcons.doc_text,
+                              title: zh ? '暂无已保存草稿。' : 'No saved drafts.',
+                              actionLabel: zh ? '写邮件' : 'Compose',
+                              onAction: () => _open(),
                             ),
-                            semanticLabel: zh ? '删除草稿' : 'Delete draft',
                           ),
-                        ),
-                        onTap: _working || _loading || !_current
-                            ? null
-                            : () => _open(draft),
-                      ),
-                  ],
-                ),
-            ],
+                      ],
+                    );
+                  }
+                  final draft = _drafts[index - 1];
+                  return DraftListRow(
+                    key: ValueKey(draft.draftId),
+                    to: draft.to,
+                    subject: draft.subject,
+                    preview: draft.bodyText,
+                    attachments: draft.attachments.length,
+                    onOpen: ready ? () => _open(draft) : null,
+                    onMore: ready && draft.draftId != null
+                        ? () => _more(draft)
+                        : null,
+                  );
+                },
+              ),
+            ),
           ),
         ),
       ),

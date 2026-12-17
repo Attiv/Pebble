@@ -1,6 +1,8 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
+import 'pebble_secondary.dart';
+import 'deep_settings_layout.dart';
 import 'mail_actions.dart';
 import 'pebble_form.dart';
 import 'rust_api.dart';
@@ -12,18 +14,21 @@ class ManualAccountPage extends StatefulWidget {
     required this.current,
     required this.isCurrent,
     required this.actions,
+    this.reconnectAccount,
   });
 
   final String profileDirectory;
   final ValueListenable<bool> current;
   final bool Function() isCurrent;
   final ProfileMailActions actions;
+  final AccountSummary? reconnectAccount;
 
   @override
   State<ManualAccountPage> createState() => _ManualAccountPageState();
 }
 
 class _ManualAccountPageState extends State<ManualAccountPage> {
+  final _identitySection=GlobalKey(),_incomingSection=GlobalKey(),_outgoingSection=GlobalKey();
   final _email = TextEditingController();
   final _displayName = TextEditingController();
   final _accountLabel = TextEditingController();
@@ -48,9 +53,7 @@ class _ManualAccountPageState extends State<ManualAccountPage> {
   bool get _current => widget.current.value && widget.isCurrent();
   bool get _working => _checkingIncoming || _checkingSmtp || _saving;
   bool get _dirty => [
-    _email,
-    _displayName,
-    _accountLabel,
+    if (widget.reconnectAccount == null) ...[_email, _displayName, _accountLabel],
     _username,
     _password,
     _imapHost,
@@ -74,6 +77,13 @@ class _ManualAccountPageState extends State<ManualAccountPage> {
   @override
   void initState() {
     super.initState();
+    final account = widget.reconnectAccount;
+    if (account != null) {
+      _email.text = account.email;
+      _displayName.text = account.displayName;
+      _accountLabel.text = account.accountLabel ?? '';
+      _protocol = account.provider == 'pop3' ? DraftIncomingProtocol.pop3 : DraftIncomingProtocol.imap;
+    }
     widget.current.addListener(_clearInvalidatedPassword);
   }
 
@@ -103,7 +113,7 @@ class _ManualAccountPageState extends State<ManualAccountPage> {
 
   int? _port(TextEditingController controller, int fallback) {
     final value = controller.text.trim();
-    final port = value.isEmpty ? fallback : int.tryParse(value);
+    final port = value.isEmpty && widget.reconnectAccount == null ? fallback : int.tryParse(value);
     return port != null && port >= 1 && port <= 65535 ? port : null;
   }
 
@@ -265,6 +275,7 @@ class _ManualAccountPageState extends State<ManualAccountPage> {
         profileDirectory: widget.profileDirectory,
         isCurrent: () => mounted && _current,
         request: ManualAccountRequest(
+          expectedRestoredAccountId: widget.reconnectAccount?.id,
           protocol: _protocol,
           email: _email.text.trim(),
           displayName: _displayName.text.trim(),
@@ -352,7 +363,8 @@ class _ManualAccountPageState extends State<ManualAccountPage> {
   label: label,
   placeholder: hint,
   secret: secret,
-  enabled: _current && !_working,
+  enabled: _current && !_working &&
+      !(widget.reconnectAccount != null && const {'email', 'display-name', 'account-label'}.contains(key)),
   keyboardType: keyboardType,
   onChanged: (_) => _changed(),
 ),
@@ -409,9 +421,10 @@ class _ManualAccountPageState extends State<ManualAccountPage> {
         onPopInvokedWithResult: (popped, _) {
           if (!popped) _cancel();
         },
-        child: CupertinoPageScaffold(
+        child: PebbleWorkspacePage(
+      area: PebbleArea.accounts,
           navigationBar: CupertinoNavigationBar(
-            middle: Text(zh ? '添加账户' : 'Add account'),
+            middle: Text(widget.reconnectAccount != null ? (zh ? '重新连接邮箱' : 'Reconnect mailbox') : (zh ? '添加账户' : 'Add account')),
           ),
           child: SafeArea(
             child: Center(
@@ -422,8 +435,11 @@ class _ManualAccountPageState extends State<ManualAccountPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+              ToolTitle(widget.reconnectAccount!=null?(zh?'重新连接邮箱':'Reconnect mailbox'):(zh?'设置服务器':'Set up mail servers'), zh?'按顺序填写身份、收信与发信。你可以先检查连接，再保存。':'Enter your identity and two connections. Test before saving.',icon:CupertinoIcons.envelope),
                       Text(
-                        zh ? '手动添加 IMAP 或 POP3 邮箱。连接检查不会保存设置或发送邮件。' : 'Add a manually configured IMAP or POP3 mailbox. Connection checks do not save settings or send mail.',
+                        widget.reconnectAccount != null
+                            ? (zh ? '请输入邮箱提供商给出的收发服务器、端口和登录信息。将重新连接原账户，不会新建邮箱或发送邮件。' : 'Enter the incoming and outgoing servers, ports and sign-in details from your provider. This reconnects the same mailbox without sending mail.')
+                            : zh ? '手动添加 IMAP 或 POP3 邮箱。连接检查不会保存设置或发送邮件。' : 'Add a manually configured IMAP or POP3 mailbox. Connection checks do not save settings or send mail.',
                       ),
                       const SizedBox(height: 20),
                       if (!_current)
@@ -434,6 +450,8 @@ class _ManualAccountPageState extends State<ManualAccountPage> {
                           ),
                         )
                       else ...[
+                        PebbleSectionLinks([(zh?'01  身份':'01  Identity',_identitySection),(zh?'02  收信':'02  Incoming',_incomingSection),(zh?'03  发信':'03  Outgoing',_outgoingSection)]),
+                        PebbleSectionCard(key:_identitySection,title: zh ? '邮箱身份' : 'Mailbox identity', icon: CupertinoIcons.person_crop_rectangle, children: [
                         CupertinoSlidingSegmentedControl<DraftIncomingProtocol>(
                           groupValue: _protocol,
                           children: {
@@ -462,11 +480,11 @@ class _ManualAccountPageState extends State<ManualAccountPage> {
                               ),
                             ),
                           },
-                          disabledChildren: _working
+                          disabledChildren: _working || widget.reconnectAccount != null
                               ? DraftIncomingProtocol.values.toSet()
                               : const {},
                           onValueChanged: (value) {
-                            if (!_working && value != null) {
+                            if (!_working && widget.reconnectAccount == null && value != null) {
                               setState(() {
                                 _protocol = value;
                                 _clearChecks();
@@ -515,14 +533,8 @@ class _ManualAccountPageState extends State<ManualAccountPage> {
                             ),
                           ),
                         ),
-                        const SizedBox(height: 24),
-                        Text(
-                          zh ? '收信连接' : 'Incoming connection',
-                          style: CupertinoTheme.of(context)
-                              .textTheme
-                              .navTitleTextStyle,
-                        ),
-                        const SizedBox(height: 12),
+                        ]),
+                        PebbleSectionCard(key:_incomingSection,title: zh ? '收信连接' : 'Incoming connection', icon: CupertinoIcons.tray_arrow_down, children: [
                         securitySelector(
                           title: zh ? '加密方式' : 'Security',
                           value: _imapSecurity,
@@ -567,14 +579,8 @@ class _ManualAccountPageState extends State<ManualAccountPage> {
                                         : 'Could not verify incoming connection. Check the settings and retry.'),
                             ),
                           ),
-                        const SizedBox(height: 16),
-                        Text(
-                          zh ? '发信连接' : 'Outgoing connection',
-                          style: CupertinoTheme.of(context)
-                              .textTheme
-                              .navTitleTextStyle,
-                        ),
-                        const SizedBox(height: 12),
+                        ]),
+                        PebbleSectionCard(key:_outgoingSection,title: zh ? '发信连接' : 'Outgoing connection', icon: CupertinoIcons.paperplane, children: [
                         securitySelector(
                           title: zh ? '加密方式' : 'Security',
                           value: _smtpSecurity,
@@ -617,6 +623,7 @@ class _ManualAccountPageState extends State<ManualAccountPage> {
                                         : 'Could not verify SMTP. Check the settings and retry.'),
                             ),
                           ),
+                        ]),
                         const SizedBox(height: 12),
                         Text(
                           zh
@@ -640,14 +647,14 @@ class _ManualAccountPageState extends State<ManualAccountPage> {
                             ),
                           ),
                         const SizedBox(height: 20),
-                        CupertinoButton.filled(
+                        pebblePrimaryButton(
+                          context,
                           key: const ValueKey('save-manual-account'),
-                          foregroundColor: const Color(0xff1e1e1e),
                           onPressed: !_current || _working ? null : _save,
                           child: Text(
                             _saving
                                 ? (zh ? '正在添加…' : 'Adding…')
-                                : (zh ? '添加账户' : 'Add account'),
+                                : widget.reconnectAccount != null ? (zh ? '保存并重新连接' : 'Save and reconnect') : (zh ? '添加账户' : 'Add account'),
                           ),
                         ),
                         CupertinoButton(

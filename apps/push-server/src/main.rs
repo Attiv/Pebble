@@ -1,3 +1,6 @@
+mod gmail_beta;
+mod gmail_google;
+mod gmail_relay;
 mod config;
 mod db;
 mod dispatch;
@@ -33,6 +36,15 @@ async fn main() {
         }
     };
 
+    let beta_isolated = std::env::var("GMAIL_BETA_ISOLATED").as_deref()==Ok("1");
+    if beta_isolated {
+        let loopback = cfg.bind_addr.parse::<SocketAddr>().is_ok_and(|a| a.ip().is_loopback());
+        if !loopback || !cfg.db_path.is_absolute() || !cfg.db_path.ends_with("pebble-gmail-beta/relay.db") ||
+            cfg.fcm.is_some() || cfg.outlook_webhook_secret.is_some() {
+            error!("Independent beta requires a dedicated loopback address and database and permits only iOS push");
+            std::process::exit(1);
+        }
+    }
     let crypto = CryptoService::from_key_hex(&cfg.master_key_hex).expect("validated master key");
     let db = Arc::new(PushDb::open(&cfg.db_path, crypto).expect("failed to open push DB"));
     let dispatcher =
@@ -42,13 +54,16 @@ async fn main() {
         Arc::clone(&dispatcher),
     ));
 
-    supervisor.sync_all_from_db().await;
+    if !beta_isolated { supervisor.sync_all_from_db().await; }
 
+    let gmail=gmail_relay::GmailRelay::configured(db.clone(),dispatcher.clone()).expect("Gmail relay configuration unavailable");
+    if let Some(g)=&gmail {g.clone().run();}
     let state = Arc::new(ServerState {
         db,
         dispatcher,
         supervisor,
-        gmail_webhook_token: cfg.gmail_webhook_token,
+        gmail,
+        beta_isolated,
         outlook_webhook_secret: cfg.outlook_webhook_secret,
     });
 

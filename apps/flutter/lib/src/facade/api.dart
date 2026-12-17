@@ -2,6 +2,7 @@
 // generated API, implemented over lib/src/core. DTO shapes are carried
 // over unchanged so the UI layer compiles and behaves identically.
 import 'dart:async';
+import 'ios_profile_read.dart';
 import 'dart:typed_data';
 
 import 'platform_types.dart';
@@ -118,7 +119,7 @@ Future<String> getProfileStorageNamespace({required String profileDir}) async {
 /// Reads display-only account fields from an existing profile database.
 Future<List<AccountSummary>> listAccountsFromProfile({
   required String profileDir,
-}) async {
+}) => runProfileRead(profileDir, () async {
   final store = openProfileStoreReadOnly(profileDir);
   try {
     return [for (final account in store.listAccounts()) account.toFacade()];
@@ -127,13 +128,13 @@ Future<List<AccountSummary>> listAccountsFromProfile({
   } finally {
     store.close();
   }
-}
+});
 
 /// Reads the legacy badge scope without opening a writer or changing read flags.
 Future<MailboxUnreadCounts> getMailboxUnreadCountsFromProfile({
   required String profileDir,
   String? accountId,
-}) async {
+}) => runProfileRead(profileDir, () async {
   final store = openProfileStoreReadOnly(profileDir);
   try {
     var folders = <String, int>{};
@@ -164,13 +165,13 @@ Future<MailboxUnreadCounts> getMailboxUnreadCountsFromProfile({
   } finally {
     store.close();
   }
-}
+});
 
 /// Lists stored folders only; unlike the legacy command, never seeds folders.
 Future<List<FolderSummary>> listFoldersFromProfile({
   required String profileDir,
   required String accountId,
-}) async {
+}) => runProfileRead(profileDir, () async {
   final store = openProfileStoreReadOnly(profileDir);
   try {
     return [
@@ -180,7 +181,7 @@ Future<List<FolderSummary>> listFoldersFromProfile({
   } finally {
     store.close();
   }
-}
+});
 
 void _validatePageSize(int limit) {
   if (limit < 1 || limit > 100) {
@@ -195,13 +196,13 @@ Future<MessagePage> listMessagesFromProfile({
   String? folderId,
   required int limit,
   required int offset,
-}) async {
+}) => runProfileRead(profileDir, () async {
   _validatePageSize(limit);
   if (folderId != null && accountId == null) {
     throw 'A folder requires a mailbox account';
   }
   final store = openProfileStoreReadOnly(profileDir);
-  final queries = ProfileQueries.openReadOnly(profileDir);
+  final queries = openCompanionQueries(profileDir, store);
   try {
     final accountIds = accountId != null
         ? [accountId]
@@ -231,7 +232,7 @@ Future<MessagePage> listMessagesFromProfile({
     queries.close();
     store.close();
   }
-}
+});
 
 /// Reads existing stars, optionally limited to one account.
 Future<MessagePage> listStarredMessagesFromProfile({
@@ -239,10 +240,10 @@ Future<MessagePage> listStarredMessagesFromProfile({
   String? accountId,
   required int limit,
   required int offset,
-}) async {
+}) => runProfileRead(profileDir, () async {
   _validatePageSize(limit);
   final store = openProfileStoreReadOnly(profileDir);
-  final queries = ProfileQueries.openReadOnly(profileDir);
+  final queries = openCompanionQueries(profileDir, store);
   try {
     final List<MessageSummaryRow> rows;
     try {
@@ -255,7 +256,7 @@ Future<MessagePage> listStarredMessagesFromProfile({
     queries.close();
     store.close();
   }
-}
+});
 
 /// Reads the existing snooze queue without expiring entries or scheduling notifications.
 Future<MessagePage> listSnoozedMessagesFromProfile({
@@ -263,10 +264,10 @@ Future<MessagePage> listSnoozedMessagesFromProfile({
   String? accountId,
   required int limit,
   required int offset,
-}) async {
+}) => runProfileRead(profileDir, () async {
   _validatePageSize(limit);
   final store = openProfileStoreReadOnly(profileDir);
-  final queries = ProfileQueries.openReadOnly(profileDir);
+  final queries = openCompanionQueries(profileDir, store);
   try {
     final List<MessageSummaryRow> rows;
     try {
@@ -279,20 +280,20 @@ Future<MessagePage> listSnoozedMessagesFromProfile({
     queries.close();
     store.close();
   }
-}
+});
 
 /// Searches an existing local full-text index without rebuilding it or writing mail data.
 Future<MessagePage> searchMessagesFromProfile({
   required String profileDir,
   String? accountId,
   required String query,
-}) async {
+}) => runProfileRead(profileDir, () async {
   final trimmed = query.trim();
   if (trimmed.isEmpty || utf8.encode(trimmed).length > 512) {
     throw 'Enter a search query of at most 512 bytes';
   }
   final store = openProfileStoreReadOnly(profileDir);
-  final queries = ProfileQueries.openReadOnly(profileDir);
+  final queries = openCompanionQueries(profileDir, store);
   try {
     final index = openExistingSearchIndex(profileDir);
     try {
@@ -325,13 +326,13 @@ Future<MessagePage> searchMessagesFromProfile({
     queries.close();
     store.close();
   }
-}
+});
 
 Future<MessagePage> advancedSearchFromProfile({
   required String profileDir,
   String? accountId,
   required AdvancedMailSearch query,
-}) async {
+}) => runProfileRead(profileDir, () async {
   for (final text in [query.text, query.from, query.to, query.subject]) {
     if (text != null &&
         (utf8.encode(text).length > 512 ||
@@ -345,7 +346,7 @@ Future<MessagePage> advancedSearchFromProfile({
     throw 'The date range is reversed';
   }
   final store = openProfileStoreReadOnly(profileDir);
-  final queries = ProfileQueries.openReadOnly(profileDir);
+  final queries = openCompanionQueries(profileDir, store);
   try {
     if (query.folderId != null) {
       var available = false;
@@ -405,7 +406,7 @@ Future<MessagePage> advancedSearchFromProfile({
     queries.close();
     store.close();
   }
-}
+});
 
 /// Reads existing board cards without loading encrypted notes or mutating the board.
 Future<MessagePage> listBoardMessagesFromProfile({
@@ -414,10 +415,10 @@ Future<MessagePage> listBoardMessagesFromProfile({
   required BoardColumn column,
   required int limit,
   required int offset,
-}) async {
+}) => runProfileRead(profileDir, () async {
   _validatePageSize(limit);
   final store = openProfileStoreReadOnly(profileDir);
-  final queries = ProfileQueries.openReadOnly(profileDir);
+  final queries = openCompanionQueries(profileDir, store);
   try {
     final List<MessageSummaryRow> rows;
     try {
@@ -435,7 +436,7 @@ Future<MessagePage> listBoardMessagesFromProfile({
     queries.close();
     store.close();
   }
-}
+});
 
 /// Opens one message only in its visible mailbox context. Raw HTML and local file paths stay in the core.
 Future<MessageDetail?> getMessageDetailFromProfile({
@@ -444,7 +445,7 @@ Future<MessageDetail?> getMessageDetailFromProfile({
   String? folderId,
   required String messageId,
   required MessagePrivacyMode privacyMode,
-}) async {
+}) => runProfileRead(profileDir, () async {
   final writer = openWriterForRead(profileDir);
   try {
     final message = readVisibleMessage(writer, accountId, folderId, messageId);
@@ -515,7 +516,7 @@ Future<MessageDetail?> getMessageDetailFromProfile({
   } finally {
     writer.close();
   }
-}
+});
 
 /// Reads saved contacts from the selected existing profile without changing it.
 Future<SavedContactPage> listContactsFromProfile({
@@ -524,7 +525,7 @@ Future<SavedContactPage> listContactsFromProfile({
   required bool favoriteOnly,
   required int limit,
   required int offset,
-}) async {
+}) => runProfileRead(profileDir, () async {
   final writer = openWriterForRead(profileDir);
   try {
     final contacts = writer.listContacts(
@@ -558,7 +559,7 @@ Future<SavedContactPage> listContactsFromProfile({
   } finally {
     writer.close();
   }
-}
+});
 
 /// Reads a saved contact only for an address on the visible message's envelope.
 Future<SavedContact?> getMessageContactFromProfile({
@@ -567,7 +568,7 @@ Future<SavedContact?> getMessageContactFromProfile({
   String? folderId,
   required String messageId,
   required String address,
-}) async {
+}) => runProfileRead(profileDir, () async {
   final writer = openWriterForRead(profileDir);
   try {
     final message = readVisibleMessage(writer, accountId, folderId, messageId);
@@ -605,7 +606,7 @@ Future<SavedContact?> getMessageContactFromProfile({
   } finally {
     writer.close();
   }
-}
+});
 
 /// Saves explicitly selected export bytes; no key access or profile mutation.
 Future<void> saveDocumentFromProfile({
@@ -627,7 +628,7 @@ Future<AttachmentExport> readAttachmentFromProfile({
   String? folderId,
   required String messageId,
   required String attachmentId,
-}) async {
+}) => runProfileRead(profileDir, () async {
   final writer = openWriterForRead(profileDir);
   try {
     final message = readVisibleMessage(writer, accountId, folderId, messageId);
@@ -636,7 +637,7 @@ Future<AttachmentExport> readAttachmentFromProfile({
   } finally {
     writer.close();
   }
-}
+});
 
 abstract class WritableMailProfile {
   /// Releases the profile session (writer lease and store handles).
@@ -763,6 +764,7 @@ abstract class WritableMailProfile {
   });
 
   Future<AccountSummary> finishOauthSignIn({
+    String? reconnectAccountId,
     required OAuthSignInTicket ticket,
     String? callbackUrl,
   });
@@ -915,6 +917,8 @@ abstract class WritableMailProfile {
   Future<void> providerPush({required MailSyncWorker worker});
 
   Future<PushSettings> pushSettings();
+  Future<Map<String,String>> gmailRelayConnection({required PushSettings expected,required String accountId,
+      required String operation,String? flow,String? code});
 
   Future<int> quarantinedPushWatchCount();
 
@@ -967,7 +971,7 @@ abstract class WritableMailProfile {
     required String messageId,
   });
 
-  Future<bool> restoreSettingsBackup({
+  Future<BackupAccountReadiness> restoreSettingsBackup({
     required BackupRestoreSnapshot snapshot,
     String? passphrase,
   });
@@ -1353,6 +1357,8 @@ class AccountSummary {
   final String provider;
   final String? accountLabel;
   final String? color;
+  final bool needsReconnectAfterRestore;
+  final bool needsFirstSyncAfterRestore;
 
   const AccountSummary({
     required this.id,
@@ -1361,6 +1367,8 @@ class AccountSummary {
     required this.provider,
     this.accountLabel,
     this.color,
+    this.needsReconnectAfterRestore = false,
+    this.needsFirstSyncAfterRestore = false,
   });
 
   @override
@@ -1370,7 +1378,7 @@ class AccountSummary {
       displayName.hashCode ^
       provider.hashCode ^
       accountLabel.hashCode ^
-      color.hashCode;
+      color.hashCode ^ needsReconnectAfterRestore.hashCode ^ needsFirstSyncAfterRestore.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1382,7 +1390,9 @@ class AccountSummary {
           displayName == other.displayName &&
           provider == other.provider &&
           accountLabel == other.accountLabel &&
-          color == other.color;
+          color == other.color &&
+          needsReconnectAfterRestore == other.needsReconnectAfterRestore &&
+          needsFirstSyncAfterRestore == other.needsFirstSyncAfterRestore;
 }
 
 class AdvancedMailSearch {
@@ -1791,6 +1801,7 @@ class ManualAccountRequest {
   final String email;
   final String displayName;
   final String? accountLabel;
+  final String? expectedRestoredAccountId;
   final String username;
   final String password;
   final String imapHost;
@@ -1805,6 +1816,7 @@ class ManualAccountRequest {
     required this.email,
     required this.displayName,
     this.accountLabel,
+    this.expectedRestoredAccountId,
     required this.username,
     required this.password,
     required this.imapHost,
@@ -1820,7 +1832,7 @@ class ManualAccountRequest {
       protocol.hashCode ^
       email.hashCode ^
       displayName.hashCode ^
-      accountLabel.hashCode ^
+      accountLabel.hashCode ^ expectedRestoredAccountId.hashCode ^
       username.hashCode ^
       password.hashCode ^
       imapHost.hashCode ^
@@ -1839,6 +1851,7 @@ class ManualAccountRequest {
           email == other.email &&
           displayName == other.displayName &&
           accountLabel == other.accountLabel &&
+          expectedRestoredAccountId == other.expectedRestoredAccountId &&
           username == other.username &&
           password == other.password &&
           imapHost == other.imapHost &&

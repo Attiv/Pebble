@@ -89,7 +89,7 @@ class BackupActions extends ProfileMailActions {
   }
 
   @override
-  Future<bool> restoreSettingsBackup({
+  Future<BackupAccountReadiness> restoreSettingsBackup({
     required String directory,
     required BackupRestoreSnapshot snapshot,
     String? passphrase,
@@ -97,7 +97,7 @@ class BackupActions extends ProfileMailActions {
   }) async {
     expect(isCurrent(), isTrue);
     restored.add(snapshot);
-    return false;
+    return (configuredAccountIds:const <String>[],needsSignIn:0);
   }
 }
 
@@ -108,6 +108,7 @@ void main() {
       final actions = BackupActions();
       await tester.pumpWidget(CupertinoApp(home: BackupPage(actions: actions)));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('section-webdav')));await tester.pumpAndSettle();
       expect(
         tester
             .widget<CupertinoTextField>(
@@ -137,6 +138,7 @@ void main() {
       final actions = BackupActions();
       await tester.pumpWidget(CupertinoApp(home: BackupPage(actions: actions)));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('section-webdav')));await tester.pumpAndSettle();
       final download = find.byKey(const ValueKey('preview-webdav-backup'));
       await tester.ensureVisible(download);
       await tester.pump();
@@ -196,6 +198,7 @@ void main() {
       await tester.tap(find.widgetWithText(CupertinoDialogAction, 'Confirm'));
       await tester.pumpAndSettle();
       expect(actions.deletions, 1);
+      await tester.tap(find.byKey(const ValueKey('section-webdav')));await tester.pumpAndSettle();
       expect(actions.requests, isEmpty);
       expect(
         tester

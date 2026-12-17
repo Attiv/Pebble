@@ -57,6 +57,11 @@ String _joinPath(String base, String child) =>
 String _dbPath(String profileDir) =>
     _joinPath(_joinPath(profileDir, 'db'), 'pebble.db');
 
+/// Distinct from a failed open of an existing or unsupported database.
+class ProfileDatabaseMissing extends StateError {
+  ProfileDatabaseMissing() : super('Existing profile database is unavailable');
+}
+
 /// Opens the profile store read-only with the bridge's validation
 /// boundary: the directory must be a non-empty absolute path and the
 /// database file must already exist.
@@ -70,7 +75,7 @@ PebbleStore openProfileStoreReadOnly(String profileDir) {
   }
   final dbPath = _dbPath(trimmed);
   if (!File(dbPath).existsSync()) {
-    throw StateError('Existing profile database is unavailable');
+    throw ProfileDatabaseMissing();
   }
   try {
     return PebbleStore.openReadOnly(dbPath);

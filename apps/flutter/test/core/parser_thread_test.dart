@@ -111,6 +111,27 @@ void main() {
   });
 
   group('parseRawEmail', () {
+    test('preserves raw UTF-8 and MIME subjects without guessing Latin-1', () {
+      String read(String subject) =>
+          parseRawEmail(raw('Subject: $subject\r\n\r\nBody')).subject;
+      expect(read('Re: 中文周报 📬'), 'Re: 中文周报 📬');
+      expect(read('Re: déjà vu'), 'Re: déjà vu');
+      expect(read('=?iso-8859-1?Q?caf=E9?='), 'café');
+      expect(read('=?UTF-8?B?5Lit?=\r\n =?UTF-8?B?5paH?='), '中文');
+      expect(read('Re: =?GB2312?B?1tDOxA==?='), 'Re: 中文');
+    });
+
+    test('invalid encodings and hidden header breaks stay literal', () {
+      for (final subject in [
+        'café',
+        '=?utf-8?B?!!!?=',
+        '=?utf-8?Q?Hello=0D=0ABcc:_hidden?=',
+        '=?utf-8?B?/w==?=',
+      ]) {
+        expect(decodeMailSubject(subject), subject);
+      }
+    });
+
     test('simple email', () {
       final parsed = parseRawEmail(
         raw(

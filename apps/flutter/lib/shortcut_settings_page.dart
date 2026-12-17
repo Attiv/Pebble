@@ -1,7 +1,10 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 
+import 'pebble_secondary.dart';
+import 'deep_settings_layout.dart';
 import 'document_files.dart';
 import 'pebble_form.dart';
 import 'shortcut_bindings.dart';
@@ -40,6 +43,7 @@ class _ShortcutSettingsPageState extends State<ShortcutSettingsPage> {
     }
   }
 
+  String _filter='';
   Future<void> _record(MailShortcut action) async {
     final revision = widget.preferences.revision;
     final value = await showCupertinoDialog<String>(
@@ -129,18 +133,24 @@ class _ShortcutSettingsPageState extends State<ShortcutSettingsPage> {
     builder: (context, _) {
       final preferences = widget.preferences;
       final busy = _working || preferences.busy;
-      return CupertinoPageScaffold(
+      final filtered = MailShortcut.values.where((action) =>
+          [action.label(_zh),action.english,preferences.binding(action)]
+            .any((text) => text.toLowerCase().contains(_filter))).toList();
+      return PebbleWorkspacePage(
+      area: PebbleArea.device,
         navigationBar: CupertinoNavigationBar(
           middle: Text(_zh ? '自定义快捷键' : 'Custom shortcuts'),
         ),
         child: PebbleFormBody(
           maxWidth: 720,
           children: [
-            PebbleFormNote(
-              _zh
-                  ? '仅用于桌面键盘。设置按此设备的资料库保存；Ctrl 在 Mac 上也接受 Command。输入框与输入法组合输入保留原有行为，系统占用的快捷键可能无法送达。Escape 始终可以关闭阅读器或取消录制。'
-                  : 'Desktop keyboards only. Settings are saved for this profile on this device. Ctrl also accepts Command on Mac. Text inputs and IME composition keep their normal behavior; system shortcuts may not reach the app. Escape always closes a reader or cancels recording.',
-            ),
+              ToolTitle(_zh?'键盘操作':'Keyboard commands', _zh?'按名称或当前按键查找操作，然后点选录制。':'Find an action by name or key, then select it to record a new binding.',icon:CupertinoIcons.keyboard),
+            CupertinoSearchTextField(placeholder:_zh?'搜索操作或按键':'Search commands or keys',onChanged:(v)=>setState(()=>_filter=v.trim().toLowerCase())),
+            const SizedBox(height:12),
+            if (_filter.isEmpty)
+                PebbleFormNote(defaultTargetPlatform == TargetPlatform.macOS
+                    ? (_zh ? '⌘. 或 ⌘, 打开设置，Esc 返回上一级。' : '⌘. or ⌘, opens Settings. Esc goes back one level.')
+                    : (_zh ? 'Esc 返回上一级或取消录制。' : 'Esc goes back one level or cancels recording.')),
             if (busy)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 14),
@@ -157,17 +167,24 @@ class _ShortcutSettingsPageState extends State<ShortcutSettingsPage> {
             PebbleFormGroup(
               title: _zh ? '快捷键' : 'Shortcuts',
               children: [
-                for (final action in MailShortcut.values)
+                if (filtered.isEmpty)
+                PebbleFormNote(_zh ? '没有匹配的操作。试试其他名称或按键。' : 'No matches. Try a different command or key.'),
+              for (final action in filtered)
                   PebbleFormActionRow(
                     label: action.label(_zh),
-                    value: preferences.binding(action).isEmpty
+                    trailing: PebbleKeycap(preferences.binding(action).isEmpty
                         ? (_zh ? '未绑定' : 'Unbound')
-                        : preferences.binding(action),
+                        : preferences.binding(action)),
                     onPressed: busy ? null : () => _record(action),
                   ),
               ],
             ),
             const SizedBox(height: 20),
+            PebbleFormNote(
+              _zh
+                  ? '仅用于桌面键盘。设置按此设备的资料库保存；Ctrl 在 Mac 上也接受 Command。输入框与输入法组合输入保留原有行为，系统占用的快捷键可能无法送达。Escape 始终可以关闭阅读器或取消录制。'
+                  : 'Desktop keyboards only. Settings are saved for this profile on this device. Ctrl also accepts Command on Mac. Text inputs and IME composition keep their normal behavior; system shortcuts may not reach the app. Escape always closes a reader or cancels recording.',
+            ),
             PebbleFormButton(
               label: _zh ? '重新加载' : 'Reload',
               onPressed: busy ? null : preferences.reload,

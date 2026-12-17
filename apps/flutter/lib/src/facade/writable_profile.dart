@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import '../core/mobile_google_oauth.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -61,16 +62,17 @@ const _pausedError =
     'Profile editing is paused. Return to the app and retry after the '
     'other writer finishes.';
 
-/// Resolves the profile DEK exactly like the Rust profile_crypto:
-/// mobile reads the host-deposited environment key; desktop asks the
-/// native profile channel (keychain/credential-store get-or-create).
+/// iOS obtains the Keychain-backed key from the authorized native session.
+/// Dart caches Platform.environment per isolate: a setenv after the user
+/// grants consent is not reliably visible to an already-running UI isolate.
 Future<String> resolveProfileDekHex() async {
-  final env = Platform.environment['PEBBLE_MOBILE_DEK_HEX'];
-  if (Platform.isIOS || Platform.isAndroid) {
+  if (!Platform.isIOS) {
+    final env = Platform.environment['PEBBLE_MOBILE_DEK_HEX'];
     if (env != null && env.isNotEmpty) return env;
-    throw StateError('Native secure-key initialization is required');
+    if (Platform.isAndroid) {
+      throw StateError('Native secure-key initialization is required');
+    }
   }
-  if (env != null && env.isNotEmpty) return env;
   final hex = await _profileChannel.invokeMethod<String>('getMasterDekHex');
   if (hex == null || hex.isEmpty) {
     throw StateError('Profile key is unavailable');
@@ -85,11 +87,12 @@ Future<DartWritableMailProfile> openDartWritableMailProfile(
     final dekHex = await resolveProfileDekHex();
     final guard = await ProfileWriterGuard.tryAcquire(profileDir);
     if (guard == null) throw StateError('writer lease busy');
+    PebbleStoreWriter? opened;
     try {
       final identity = await readProfileIdentity(profileDir);
       final dbPath =
           '$profileDir${Platform.pathSeparator}db${Platform.pathSeparator}pebble.db';
-      final store = PebbleStoreWriter.open(dbPath);
+      final store = opened = PebbleStoreWriter.open(dbPath);
       store.resetInProgressPendingMailOps();
       final core = assembleCoreSession(
         profileDir: profileDir,
@@ -98,7 +101,7 @@ Future<DartWritableMailProfile> openDartWritableMailProfile(
       );
       return DartWritableMailProfile._(profileDir, identity, guard, core);
     } catch (_) {
-      await guard.release();
+      try { opened?.close(); } finally { await guard.release(); }
       rethrow;
     }
   } catch (_) {
@@ -144,13 +147,25 @@ class DartWritableMailProfile extends WritableMailProfile {
   @override
   Future<void> suspendProfileEditing() async {
     if (_suspended || _disposed) return;
+    // Stop admitting new work before awaiting network workers. SQLite
+    // transactions are synchronous on this isolate; after close, a stalled
+    // network worker only has its *old*, disposed connection. It cannot
+    // affect the next foreground session or write without its lease.
+    _suspended = true;
+    final old = _core;
+    final guard = _guard;
     try {
-      await _core.syncRuntime.stopAllSyncs();
-      _core.store.close();
-      await _guard?.release();
+      final wait = old.syncRuntime.stopAllSyncs();
+      if (Platform.isIOS) {
+        try {await wait.timeout(const Duration(seconds: 2));} catch (_) {}
+      } else {
+        await wait;
+      }
+      old.store.close();
+      await guard?.release();
       _guard = null;
-      _suspended = true;
     } catch (_) {
+      _suspended = false;
       throw 'Profile editing could not finish pausing. The writer lease was retained.';
     }
   }
@@ -162,16 +177,19 @@ class DartWritableMailProfile extends WritableMailProfile {
         'Profile editing is waiting for another Pebble writer. Return to the app and retry.';
     final guard = await ProfileWriterGuard.tryAcquire(profileDir);
     if (guard == null) throw resumeError;
+    PebbleStoreWriter? opened;
     try {
       final identity = await readProfileIdentity(profileDir);
       if (!profileIdentityEquals(identity, _identity)) {
         throw StateError('identity changed');
       }
+      // Do not open a writable SQLite connection until native protected-key
+      // access succeeds; a failed resume must never leave a writer unleased.
+      final dekHex = await resolveProfileDekHex();
       final dbPath =
           '$profileDir${Platform.pathSeparator}db${Platform.pathSeparator}pebble.db';
-      final store = PebbleStoreWriter.open(dbPath);
+      final store = opened = PebbleStoreWriter.open(dbPath);
       store.resetInProgressPendingMailOps();
-      final dekHex = await resolveProfileDekHex();
       _core = assembleCoreSession(
         profileDir: profileDir,
         store: store,
@@ -180,7 +198,7 @@ class DartWritableMailProfile extends WritableMailProfile {
       _guard = guard;
       _suspended = false;
     } catch (_) {
-      await guard.release();
+      try { opened?.close(); } finally { await guard.release(); }
       throw resumeError;
     }
   }
@@ -200,6 +218,7 @@ class DartWritableMailProfile extends WritableMailProfile {
     };
     final record = await core.accountAdmin.addAccount(
       core_admin.AddAccountRequest(
+        expectedRestoredAccountId: request.expectedRestoredAccountId,
         accountLabel: request.accountLabel,
         email: request.email,
         displayName: request.displayName,
@@ -1286,6 +1305,7 @@ class DartWritableMailProfile extends WritableMailProfile {
     subject: request.subject,
     bodyText: request.bodyText,
     bodyHtml: request.bodyHtml,
+    quote: request.quote,
     inReplyTo: request.inReplyTo,
     attachmentIds: request.attachmentIds,
   );
@@ -1298,6 +1318,7 @@ class DartWritableMailProfile extends WritableMailProfile {
     subject: content.subject,
     bodyText: content.bodyText,
     bodyHtml: content.bodyHtml,
+    quote: content.quote,
     inReplyTo: content.inReplyTo,
     attachments: [
       for (final file in content.attachments)
@@ -1927,13 +1948,14 @@ class DartWritableMailProfile extends WritableMailProfile {
         redirectUri: authorization.redirectUri,
         ticket: ticket,
       );
-    } catch (_) {
+    } on SignInIssue { rethrow; } catch (_) {
       throw 'Sign-in could not start. Check the connection and OAuth app configuration, then retry.';
     }
   }
 
   @override
   Future<AccountSummary> finishOauthSignIn({
+    String? reconnectAccountId,
     required OAuthSignInTicket ticket,
     String? callbackUrl,
   }) async {
@@ -1946,9 +1968,11 @@ class DartWritableMailProfile extends WritableMailProfile {
       final registration = await pending.authorization.exchange(
         callbackUrl: callbackUrl,
       );
-      final record = await registration.save(core.accountAdmin, core.store);
+      pending.authorization.ensureActive();
+      if (!identical(core, _active)) throw finishError;
+      final record = await registration.save(core.accountAdmin, core.store, reconnectAccountId: reconnectAccountId);
       return record.toFacade();
-    } catch (_) {
+    } on SignInIssue { rethrow; } catch (_) {
       throw finishError;
     }
   }
@@ -2205,6 +2229,10 @@ class DartWritableMailProfile extends WritableMailProfile {
   }
 
   @override
+  Future<Map<String,String>> gmailRelayConnection({required PushSettings expected,required String accountId,required String operation,String? flow,String? code}) =>
+      _active.push.gmailRelayConnection(_corePushSettings(expected),accountId,operation,flow:flow,code:code);
+
+  @override
   Future<PushSettings> registerPushDevice({
     required PushSettings expected,
     required String platform,
@@ -2330,6 +2358,8 @@ class DartWritableMailProfile extends WritableMailProfile {
         filename: core_backup.settingsBackupFilename,
         bytes: bytes,
       );
+    } on core_backup.NoMailboxLoginToExport {
+      rethrow;
     } catch (_) {
       throw 'The backup could not be created. Check access and retry.';
     }
@@ -2370,7 +2400,7 @@ class DartWritableMailProfile extends WritableMailProfile {
   }
 
   @override
-  Future<bool> restoreSettingsBackup({
+  Future<BackupAccountReadiness> restoreSettingsBackup({
     required BackupRestoreSnapshot snapshot,
     String? passphrase,
   }) async {
@@ -2410,6 +2440,8 @@ class DartWritableMailProfile extends WritableMailProfile {
           passphrase: passphrase,
         ),
       );
+    } on core_backup.NoMailboxLoginToExport {
+      rethrow;
     } catch (_) {
       throw 'WebDAV backup did not complete. Check access, credentials and the encryption password.';
     }

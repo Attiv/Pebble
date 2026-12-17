@@ -1,6 +1,8 @@
 use crate::db::{PushDb, WatchTarget};
 use crate::dispatch::{PushDispatcher, WakeupSignal};
-use pebble_mail::idle::{check_for_changes_with_idle, IdleEvent, MailboxUidState};
+#[path = "imap_arrivals.rs"]
+mod arrivals;
+use pebble_mail::idle::IdleEvent;
 use pebble_mail::{
     ConnectionSecurity, ImapConfig, ImapProvider, Pop3Config, Pop3Provider, ProxyConfig,
 };
@@ -193,13 +195,9 @@ async fn run_imap_watcher(
 
     let provider = ImapProvider::new(imap_secret.into_config());
     let mut backoff_secs = MIN_BACKOFF_SECS;
-    let mut last_uid_state: Option<MailboxUidState> = None;
-
-    info!(
-        "Started IMAP push watcher for device={} account={}",
-        target.device.device_id, target.watch.account_id
-    );
-
+    let mut state=arrivals::Arrival::decode(target.watch.cursor_state.as_deref());
+    let mut first=true;
+    info!("Started IMAP push watcher");
     loop {
         if *stop_rx.borrow() {
             break;
@@ -218,63 +216,62 @@ async fn run_imap_watcher(
 
         backoff_secs = MIN_BACKOFF_SECS;
         let use_idle = provider.supports_idle().await;
-
         loop {
-            if *stop_rx.borrow() {
-                let _ = provider.disconnect().await;
-                return;
-            }
-            let event = tokio::select! {
-                _ = stop_rx.changed() => {
-                    let _ = provider.disconnect().await;
-                    return;
-                }
-                res = check_for_changes_with_idle(&provider, "INBOX", &mut last_uid_state, use_idle) => res
+            if *stop_rx.borrow() { let _ = provider.disconnect().await; return; }
+            // Observe only UID metadata (no mail headers or bodies). Bound the rate
+            // even when an IDLE server continually emits unsolicited flag notices.
+            let snapshot = async {
+                let a = provider.get_mailbox_status("INBOX").await?;
+                let highest = provider.fetch_all_uids("INBOX").await?.into_iter().max().unwrap_or(0);
+                let b = provider.get_mailbox_status("INBOX").await?;
+                Ok::<_, pebble_core::PebbleError>(a.uid_validity.filter(|v| *v != 0 && Some(*v) == b.uid_validity).map(|v|(v,highest)))
             };
-
-            match event {
-                Ok(IdleEvent::NewMail) => {
-                    debug!(
-                        "IMAP IDLE detected new mail for {}",
-                        target.watch.account_id
-                    );
-                    let cursor = last_uid_state.map(|s| s.highest_uid.to_string());
-                    let signal = WakeupSignal {
-                        account_id: target.watch.account_id.clone(),
-                        provider: "imap".to_string(),
-                        cursor: cursor.clone(),
-                    };
-                    if let Some(c) = cursor.as_deref() {
-                        let _ = db.update_watch_cursor(
-                            &target.device.device_id,
-                            &target.watch.account_id,
-                            c,
-                        );
-                    }
-                    let outcome = dispatcher.dispatch(&db, &target.device, &signal).await;
-                    if outcome == crate::dispatch::DispatchOutcome::Unregistered {
-                        let _ = provider.disconnect().await;
-                        return;
+            let observed = tokio::select! {
+                _ = stop_rx.changed() => {let _=provider.disconnect().await;return;}
+                res=snapshot=>res
+            };
+            match observed {
+                Ok(Some((validity,highest)))=>{
+                    let next=arrivals::Arrival::observe(state,validity,highest,first);
+                    let persist=|s:arrivals::Arrival| db.update_watch_cursor(&target.device.device_id,&target.watch.account_id,&s.encode());
+                    if state!=Some(next) && persist(next).is_err() {
+                        warn!("IMAP cursor checkpoint unavailable; retaining observation for retry");
+                    } else {
+                        first=false;
+                        state=Some(next);
+                        if let Some(uid)=next.pending() {
+                            let signal=WakeupSignal{
+                            gmail_preview_id: None,account_id:target.watch.account_id.clone(),provider:"imap".to_string(),cursor:Some(uid.to_string())};
+                            match dispatcher.dispatch(&db,&target.device,&signal).await {
+                                crate::dispatch::DispatchOutcome::Sent=>{
+                                    let done=next.delivered();
+                                    state=Some(done);
+                                    // Never resend an accepted notification because the
+                                    // local checkpoint failed. Retry the write before
+                                    // allowing any further network work.
+                                    while persist(done).is_err() {
+                                        warn!("IMAP accepted-cursor checkpoint pending");
+                                        if sleep_or_stop(&mut stop_rx,Duration::from_secs(30)).await {let _=provider.disconnect().await;return;}
+                                    }
+                                }
+                                crate::dispatch::DispatchOutcome::Unregistered=>{let _=provider.disconnect().await;return;}
+                                _=>{ if sleep_or_stop(&mut stop_rx,Duration::from_secs(120)).await {let _=provider.disconnect().await;return;}continue; }
+                            }
+                        }
                     }
                 }
-                Ok(IdleEvent::Timeout) => {
-                    if !use_idle && sleep_or_stop(&mut stop_rx, Duration::from_secs(120)).await {
-                        let _ = provider.disconnect().await;
-                        return;
-                    }
-                }
-                Ok(IdleEvent::Error(e)) | Err(pebble_core::PebbleError::Network(e)) => {
-                    warn!(
-                        "IMAP watcher stream error for {}: {e}",
-                        target.watch.account_id
-                    );
-                    let _ = provider.disconnect().await;
-                    break;
-                }
-                Err(e) => {
-                    warn!("IMAP watcher error for {}: {e}", target.watch.account_id);
-                    let _ = provider.disconnect().await;
-                    break;
+                Ok(None)=>{warn!("IMAP UID validity missing or changed during observation; no push");}
+                Err(_)=>{let _=provider.disconnect().await; if sleep_or_stop(&mut stop_rx,Duration::from_secs(30)).await{return;} break;}
+            }
+            // Even repeated IDLE signals cannot cause an unbounded requery loop.
+            if sleep_or_stop(&mut stop_rx,Duration::from_secs(if use_idle {15} else {120})).await {let _=provider.disconnect().await;return;}
+            if use_idle {
+                let event=tokio::select!{
+                    _=stop_rx.changed()=>{let _=provider.disconnect().await;return;}
+                    r=provider.idle_wait("INBOX",Duration::from_secs(60))=>r
+                };
+                if !matches!(event,Ok(IdleEvent::NewMail|IdleEvent::Timeout)){
+                    let _=provider.disconnect().await;if sleep_or_stop(&mut stop_rx,Duration::from_secs(30)).await{return;}break;
                 }
             }
         }
@@ -333,6 +330,7 @@ async fn run_pop3_watcher(
                     );
                     if changed {
                         let signal = WakeupSignal {
+                            gmail_preview_id: None,
                             account_id: target.watch.account_id.clone(),
                             provider: "pop3".to_string(),
                             cursor: Some(uid.clone()),

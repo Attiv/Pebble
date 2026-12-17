@@ -1,6 +1,12 @@
+import 'dart:io' show Platform;
+import 'ios_gmail_receive.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
+import 'pebble_secondary.dart';
+import 'pebble_touch.dart';
+import 'deep_settings_layout.dart';
+import 'pebble_tokens.dart';
 import 'mail_actions.dart';
 import 'account_sync_folders_editor.dart';
 import 'account_xoauth2_editor.dart';
@@ -14,6 +20,7 @@ import 'account_proxy_editor.dart';
 import 'account_smtp_editor.dart';
 import 'manual_account_page.dart';
 import 'oauth_account_page.dart';
+import 'src/core/mobile_google_oauth.dart';
 import 'profile_accounts.dart';
 import 'pebble_form.dart';
 import 'rust_api.dart';
@@ -147,7 +154,8 @@ class _AccountNamesPageState extends State<AccountNamesPage> {
   @override
   Widget build(BuildContext context) {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
-    return CupertinoPageScaffold(
+    return PebbleWorkspacePage(
+      area: PebbleArea.accounts,
       navigationBar: CupertinoNavigationBar(
         middle: Text(zh ? '账户名称与标签' : 'Account names'),
       ),
@@ -160,10 +168,7 @@ class _AccountNamesPageState extends State<AccountNamesPage> {
               builder: (context, snapshot) => ListView(
                 padding: const EdgeInsets.all(20),
                 children: [
-                  Text(
-                    zh ? '发件名称会显示在你发送的邮件中；账户标签只在本机帮助区分邮箱。' : 'The sender name appears on outgoing mail. The account label helps identify a mailbox on this device.',
-                  ),
-                  const SizedBox(height: 20),
+              ToolTitle(zh?'我的邮箱':'My mailboxes', zh?'在这里更改发件名称，或为已恢复的邮箱重新登录。':'Manage sender names or sign back into a restored mailbox.',icon:CupertinoIcons.tray_2),
                   if (snapshot.connectionState != ConnectionState.done)
                     CupertinoActivityIndicator(
                       animating: ModalRoute.isCurrentOf(context) ?? true,
@@ -184,6 +189,7 @@ class _AccountNamesPageState extends State<AccountNamesPage> {
                       child: Text(zh ? '重试' : 'Retry'),
                     ),
                   ] else ...[
+                    PebbleSectionCard(title: zh ? '此设备 · ${snapshot.data!.length}' : 'On this device · ${snapshot.data!.length}', icon: CupertinoIcons.tray, children: [
                     if (snapshot.data!.isEmpty)
                       Text(
                         zh
@@ -192,72 +198,28 @@ class _AccountNamesPageState extends State<AccountNamesPage> {
                       )
                     else
                       for (final account in snapshot.data!)
-                        CupertinoButton(
-                          key: ValueKey('account-names-${account.id}'),
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          alignment: AlignmentDirectional.centerStart,
-                          onPressed: () => _edit(account),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              ExcludeSemantics(
-                                child: Icon(
-                                  CupertinoIcons.circle_fill,
-                                  size: 12,
-                                  color:
-                                      savedAccountColor(account.color) ??
-                                      CupertinoColors.secondaryLabel
-                                          .resolveFrom(context),
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                account.accountLabel ??
-                                    (account.displayName.isEmpty
-                                        ? account.email
-                                        : account.displayName),
-                                style: TextStyle(
-                                  color: CupertinoColors.label.resolveFrom(
-                                    context,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                account.email,
-                                textDirection: TextDirection.ltr,
-                                style: TextStyle(
-                                  color: CupertinoColors.label
-                                      .resolveFrom(context)
-                                      .withValues(alpha: .72),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                        PebbleActionLine(
+                          buttonKey:ValueKey('account-names-${account.id}'),
+                          title:account.accountLabel ?? (account.displayName.isEmpty ? account.email : account.displayName),
+                          subtitle:account.email,
+                          note:account.needsReconnectAfterRestore?(zh?'待重新连接':'Reconnect required'):account.needsFirstSyncAfterRestore?(zh?'待首次同步':'Ready to sync'):null,
+                          leading:Icon(CupertinoIcons.circle_fill,
+                            color:savedAccountColor(account.color) ?? PebbleColors.textSecondary.resolveFrom(context),size:12),
+                          onPressed:()=>_edit(account)),
+                  Text(
+                    zh ? '发件名称会显示在你发送的邮件中；账户标签只在本机帮助区分邮箱。' : 'The sender name appears on outgoing mail. The account label helps identify a mailbox on this device.',
+                    style:TextStyle(fontSize:13,height:1.45,color:PebbleColors.textSecondary.resolveFrom(context)),
+                  ),
+
+                    ]),
+                    PebbleSectionCard(title: zh ? '连接邮箱' : 'Connect a mailbox', icon: CupertinoIcons.add_circled, children: [
                     for (final provider in OAuthProvider.values)
-                      CupertinoButton(
-                        key: ValueKey('add-oauth-${provider.name}'),
-                        onPressed: _directory != null && _selection == null
-                            ? () => _addManualAccount(provider)
-                            : null,
-                        child: Text(
-                          provider == OAuthProvider.gmail
-                              ? (zh ? '添加 Google 邮箱' : 'Add Google mailbox')
-                              : (zh
-                                    ? '添加 Microsoft 邮箱'
-                                    : 'Add Microsoft mailbox'),
-                        ),
-                      ),
-                    CupertinoButton.filled(
-                      key: const ValueKey('add-manual-account'),
-                      onPressed: _directory != null && _selection == null
-                          ? () => _addManualAccount()
-                          : null,
-                      child: Text(
-                        zh ? '添加 IMAP / POP3 账户' : 'Add IMAP / POP3 account',
-                      ),
-                    ),
+                      PebbleActionLine(buttonKey:ValueKey('add-oauth-${provider.name}'),
+                        leading:Icon(CupertinoIcons.globe,size:19),title:provider==OAuthProvider.gmail?(zh?'添加 Google 邮箱':'Add Google mailbox'):(zh?'添加 Microsoft 邮箱':'Add Microsoft mailbox'),
+                        onPressed:_directory!=null && _selection==null ? ()=>_addManualAccount(provider):null),
+                    PebbleActionLine(buttonKey:const ValueKey('add-manual-account'),
+                      leading:const Icon(CupertinoIcons.envelope,size:19),title:zh?'添加 IMAP / POP3 账户':'Add IMAP / POP3 account',
+                      onPressed:_directory!=null && _selection==null ? ()=>_addManualAccount():null),
                     const SizedBox(height: 8),
                     Text(
                       zh ? 'Google / Microsoft 登录使用系统浏览器；手动账户使用已有的安全连接设置。' : 'Google / Microsoft sign-in uses the system browser. Manual accounts use the existing secure connection settings.',
@@ -267,6 +229,7 @@ class _AccountNamesPageState extends State<AccountNamesPage> {
                         ),
                       ),
                     ),
+                    ]),
                   ],
                 ],
               ),
@@ -297,6 +260,9 @@ class _AccountNameEditor extends StatefulWidget {
 }
 
 class _AccountNameEditorState extends State<_AccountNameEditor> {
+  final _connections = GlobalKey();
+  final _advanced = GlobalKey();
+
   AccountSummary? _verifiedAccount;
   AccountSummary get _account => _verifiedAccount ?? widget.account;
   var _verifyingIdentity = false;
@@ -327,6 +293,7 @@ class _AccountNameEditorState extends State<_AccountNameEditor> {
   var _passwordSaved = false;
   var _proxyError = false;
   bool? _connectionSucceeded;
+  SignInIssue? _connectionIssue;
   bool get _working =>
       _busy ||
       _checking ||
@@ -350,6 +317,14 @@ class _AccountNameEditorState extends State<_AccountNameEditor> {
     _name.dispose();
     _label.dispose();
     super.dispose();
+  }
+
+  Future<void> _reauthorizeGoogle() async {
+    if (_working || _confirming || !_current) return;
+    final saved = await Navigator.of(context).push<bool>(CupertinoPageRoute(builder: (_) => OAuthAccountPage(
+      profileDirectory: widget.directory, current: widget.current, isCurrent: () => mounted && _current,
+      actions: widget.actions, provider: OAuthProvider.gmail, reconnect: _account)));
+    if (saved == true && mounted && _current) Navigator.pop(context, true);
   }
 
   Future<bool> _confirm(
@@ -543,6 +518,7 @@ class _AccountNameEditorState extends State<_AccountNameEditor> {
     if (_working || _confirming || !_current) return;
     setState(() {
       _checking = true;
+      _connectionIssue = null;
       _connectionSucceeded = null;
     });
     try {
@@ -552,6 +528,8 @@ class _AccountNameEditorState extends State<_AccountNameEditor> {
         accountId: _account.id,
       );
       if (mounted && _current) setState(() => _connectionSucceeded = true);
+    } on SignInIssue catch (issue) {
+      if (mounted && _current) setState(() { _connectionSucceeded = false; _connectionIssue = issue; });
     } catch (_) {
       if (mounted && _current) setState(() => _connectionSucceeded = false);
     } finally {
@@ -800,7 +778,7 @@ class _AccountNameEditorState extends State<_AccountNameEditor> {
             ),
             child: SafeArea(
               child: Center(
-                heightFactor: 1,
+                heightFactor: PebbleTouch.enabled ? 1 : null,
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
                     maxWidth: 600,
@@ -809,22 +787,23 @@ class _AccountNameEditorState extends State<_AccountNameEditor> {
                             MediaQuery.viewInsetsOf(context).bottom) *
                         .85,
                   ),
-                  child: CupertinoPopupSurface(
+                  child: PebbleEditorSurface(settings: true,
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.all(20),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          PebbleFormTitle(
-  zh ? '账户名称与标签' : 'Account names',
-),
-                          const SizedBox(height: 16),
-                          Text(
-                            _account.email,
-                            textDirection: TextDirection.ltr,
-                          ),
-                          const SizedBox(height: 20),
+                          PebbleEditorHeading(
+  zh ? '账户名称与标签' : 'Account names', icon: CupertinoIcons.person_crop_rectangle),
+                          Text(_account.email, textDirection: TextDirection.ltr),
+                          PebbleSectionLinks([
+                            (zh ? '连接与登录' : 'Connection and sign-in', _connections),
+                            (zh ? '高级设置' : 'Advanced', _advanced),
+                          ]),
+                          if (Platform.isIOS && _account.provider == 'gmail' && !_account.needsReconnectAfterRestore)
+                            _ForegroundGmailControl(directory:widget.directory,id:_account.id,active:current,zh:zh),
+                          PebbleSectionCaption(zh?'显示身份':'Display identity'),
                           if (!current)
                             Text(
                               zh ? '原账户已不可用，请关闭后重新打开。' : 'The original account is unavailable. Close and reopen this page.',
@@ -838,7 +817,6 @@ class _AccountNameEditorState extends State<_AccountNameEditor> {
   onChanged: (_) => setState(() {}),
 ),
                           const SizedBox(height: 20),
-                          Text(zh ? '账户标签' : 'Account label'),
                           PebbleFormField(
   fieldKey: const ValueKey('account-label'),
   controller: _label,
@@ -847,7 +825,7 @@ class _AccountNameEditorState extends State<_AccountNameEditor> {
   onChanged: (_) => setState(() {}),
 ),
                           const SizedBox(height: 8),
-                          Text(
+                          PebbleFormNote(
                             zh ? '最多 120 个字符；留空可清除标签。' : 'Up to 120 characters. Leave empty to clear the label.',
                           ),
                           if (_error)
@@ -863,233 +841,9 @@ class _AccountNameEditorState extends State<_AccountNameEditor> {
                               ),
                             ),
                           const SizedBox(height: 20),
-                          CupertinoButton(
-                            key: const ValueKey('edit-account-color'),
-                            foregroundColor: CupertinoColors.label.resolveFrom(
-                              context,
-                            ),
-                            onPressed: current && !_working ? _editColor : null,
-                            child: Text(zh ? '账户颜色' : 'Account color'),
-                          ),
-                          if (_colorSaved)
-                            Semantics(
-                              liveRegion: true,
-                              child: Text(
-                                zh ? '已保存账户颜色。' : 'Account color saved.',
-                              ),
-                            ),
-                          const SizedBox(height: 20),
-                          Text(
-                            zh ? '检测收信连接使用已保存的设置，不会保存上方名称。' : 'Check incoming mail using saved settings. This does not save the names above.',
-                          ),
-                          CupertinoButton(
-                            key: const ValueKey('test-account-connection'),
-                            foregroundColor: CupertinoColors.label.resolveFrom(
-                              context,
-                            ),
-                            onPressed: current && !_working
-                                ? _testConnection
-                                : null,
-                            child: Text(
-                              _checking
-                                  ? (zh ? '正在检测…' : 'Checking…')
-                                  : (zh
-                                        ? '检测收信连接'
-                                        : 'Check incoming connection'),
-                            ),
-                          ),
-                          if (current && _connectionSucceeded != null)
-                            Semantics(
-                              liveRegion: true,
-                              child: Text(
-                                _connectionSucceeded!
-                                    ? (zh
-                                          ? '收信连接成功。'
-                                          : 'Incoming connection successful.')
-                                    : (zh
-                                          ? '无法连接。请在现有客户端检查已保存的连接设置后重试。'
-                                          : 'Could not connect. Check the saved settings in the existing client and retry.'),
-                              ),
-                            ),
-                          const SizedBox(height: 20),
-                          if (_account.provider == 'imap' ||
-                              _account.provider == 'pop3') ...[
-                            CupertinoButton(
-                              key: const ValueKey('open-account-draft'),
-                              foregroundColor: CupertinoColors.label
-                                  .resolveFrom(context),
-                              onPressed: current && !_working
-                                  ? _testDraftConnection
-                                  : null,
-                              child: Text(
-                                zh
-                                    ? '检测草稿收信设置'
-                                    : 'Check draft incoming settings',
-                              ),
-                            ),
-                            CupertinoButton(
-                              key: const ValueKey('open-account-draft-smtp'),
-                              foregroundColor: CupertinoColors.label
-                                  .resolveFrom(context),
-                              onPressed: current && !_working
-                                  ? () => _testDraftConnection(smtp: true)
-                                  : null,
-                              child: Text(
-                                zh ? '检测草稿发信设置' : 'Check draft SMTP settings',
-                              ),
-                            ),
-                            CupertinoButton(
-                              key: const ValueKey('edit-account-password'),
-                              foregroundColor: CupertinoColors.label
-                                  .resolveFrom(context),
-                              onPressed: current && !_working
-                                  ? _editPassword
-                                  : null,
-                              child: Text(
-                                zh ? '更换邮件密码' : 'Replace mail password',
-                              ),
-                            ),
-                            if (current && _passwordSaved)
-                              Semantics(
-                                liveRegion: true,
-                                child: Text(
-                                  zh
-                                      ? '已更换所选密码。'
-                                      : 'Selected password replaced.',
-                                ),
-                              ),
-                            CupertinoButton(
-                              key: const ValueKey('edit-account-incoming'),
-                              foregroundColor: CupertinoColors.label
-                                  .resolveFrom(context),
-                              onPressed: current && !_working
-                                  ? _editIncoming
-                                  : null,
-                              child: Text(
-                                zh
-                                    ? '收信设置（IMAP/POP3）'
-                                    : 'Incoming settings (IMAP/POP3)',
-                              ),
-                            ),
-                            if (current && (_incomingSaved || _incomingError))
-                              Semantics(
-                                liveRegion: true,
-                                child: Text(
-                                  _incomingSaved
-                                      ? (zh
-                                            ? '已保存收信设置。'
-                                            : 'Incoming settings saved.')
-                                      : (zh
-                                            ? '无法打开收信设置，请重试。'
-                                            : 'Could not open incoming settings. Please retry.'),
-                                ),
-                              ),
-                            CupertinoButton(
-                              key: const ValueKey('edit-account-smtp'),
-                              foregroundColor: CupertinoColors.label
-                                  .resolveFrom(context),
-                              onPressed: current && !_working
-                                  ? _editSmtp
-                                  : null,
-                              child: Text(zh ? '发信设置（SMTP）' : 'SMTP settings'),
-                            ),
-                            if (current && (_smtpSaved || _smtpError))
-                              Semantics(
-                                liveRegion: true,
-                                child: Text(
-                                  _smtpSaved
-                                      ? (zh
-                                            ? '已保存发信设置。'
-                                            : 'SMTP settings saved.')
-                                      : (zh
-                                            ? '无法打开发信设置，请重试。'
-                                            : 'Could not open SMTP settings. Please retry.'),
-                                ),
-                              ),
-                            const SizedBox(height: 20),
-                          ],
-                          if (_account.provider == 'imap') ...[
-                            CupertinoButton(
-                              key: const ValueKey('edit-sync-folders'),
-                              foregroundColor: CupertinoColors.label
-                                  .resolveFrom(context),
-                              onPressed: current && !_working
-                                  ? () => _editImapControls(folders: true)
-                                  : null,
-                              child: Text(zh ? '同步文件夹' : 'Sync folders'),
-                            ),
-                            CupertinoButton(
-                              key: const ValueKey('edit-xoauth2'),
-                              foregroundColor: CupertinoColors.label
-                                  .resolveFrom(context),
-                              onPressed: current && !_working
-                                  ? () => _editImapControls(folders: false)
-                                  : null,
-                              child: const Text('IMAP XOAUTH2'),
-                            ),
-                            if (current &&
-                                (_imapControlsSaved || _imapControlsError))
-                              Semantics(
-                                liveRegion: true,
-                                child: Text(
-                                  _imapControlsSaved
-                                      ? (zh
-                                            ? '已更新 IMAP 设置。'
-                                            : 'IMAP settings updated.')
-                                      : (zh
-                                            ? '无法打开 IMAP 设置，请重试。'
-                                            : 'Could not open IMAP settings. Please retry.'),
-                                ),
-                              ),
-                            const SizedBox(height: 16),
-                          ],
-                          if (_account.provider == 'gmail' ||
-                              _account.provider == 'outlook') ...[
-                            CupertinoButton(
-                              key: const ValueKey('verify-oauth-identity'),
-                              foregroundColor: CupertinoColors.label
-                                  .resolveFrom(context),
-                              onPressed: current && !_working
-                                  ? _verifyIdentity
-                                  : null,
-                              child: Text(zh ? '验证邮箱身份' : 'Verify mailbox'),
-                            ),
-                            if (current && (_identitySaved || _identityError))
-                              Semantics(
-                                liveRegion: true,
-                                child: Text(
-                                  _identitySaved
-                                      ? (zh
-                                            ? '已更新邮箱信息，未保存的名称和标签保持不变。'
-                                            : 'Mailbox details updated. Unsaved names and labels are kept.')
-                                      : (zh
-                                            ? '无法打开邮箱验证，请重试。'
-                                            : 'Could not open mailbox verification. Please retry.'),
-                                ),
-                              ),
-                            const SizedBox(height: 16),
-                          ],
-                          CupertinoButton(
-                            key: const ValueKey('edit-account-proxy'),
-                            foregroundColor: CupertinoColors.label.resolveFrom(
-                              context,
-                            ),
-                            onPressed: current && !_working ? _editProxy : null,
-                            child: Text(
-                              zh ? '账户代理设置' : 'Account proxy settings',
-                            ),
-                          ),
-                          if (_proxyError)
-                            Semantics(
-                              liveRegion: true,
-                              child: Text(
-                                zh ? '无法打开代理设置，请重试。' : 'Could not open proxy settings. Please retry.',
-                              ),
-                            ),
-                          const SizedBox(height: 20),
-                          CupertinoButton.filled(
+                          pebblePrimaryButton(
+                            context,
                             key: const ValueKey('save-account-names'),
-                            foregroundColor: const Color(0xff1e1e1e),
                             onPressed: current && !_working && _dirty
                                 ? _save
                                 : null,
@@ -1112,6 +866,169 @@ class _AccountNameEditorState extends State<_AccountNameEditor> {
                             ),
                           ),
                           const SizedBox(height: 20),
+                          PebbleActionLine(buttonKey:const ValueKey('edit-account-color'),title:zh ? '账户颜色' : 'Account color',leading:Icon(CupertinoIcons.paintbrush,size:18),onPressed:current && !_working ? _editColor : null),
+                          if (_colorSaved)
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                zh ? '已保存账户颜色。' : 'Account color saved.',
+                              ),
+                            ),
+                          const SizedBox(height: 20),
+                          PebbleFormNote(
+                            zh ? '检测收信连接使用已保存的设置，不会保存上方名称。' : 'Check incoming mail using saved settings. This does not save the names above.',
+                          ),
+                          PebbleSectionCaption(zh?'连接与登录':'Connection and sign-in', key: _connections),
+                          if (_account.provider == 'gmail')
+                            PebbleActionLine(buttonKey: const ValueKey('reconnect-original-google'),title: zh ? '重新授权此 Google 邮箱' : 'Reconnect this Google mailbox', leading: const Icon(CupertinoIcons.person_crop_circle_badge_checkmark, size: 18), onPressed: current && !_working && !_dirty ? _reauthorizeGoogle : null),
+                          CupertinoButton(
+                            key: const ValueKey('test-account-connection'),
+                              alignment:AlignmentDirectional.centerStart, minimumSize:const Size(44,48),
+                              padding:const EdgeInsets.symmetric(horizontal:4,vertical:9),
+                            foregroundColor: CupertinoColors.label.resolveFrom(
+                              context,
+                            ),
+                            onPressed: current && !_working
+                                ? _testConnection
+                                : null,
+                            child: Text(
+                              _checking
+                                  ? (zh ? '正在检测…' : 'Checking…')
+                                  : (zh
+                                        ? '检测收信连接'
+                                        : 'Check incoming connection'),
+                            ),
+                          ),
+                          if (current && _connectionSucceeded != null)
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                _connectionSucceeded!
+                                    ? (zh
+                                          ? '收信连接成功。'
+                                          : 'Incoming connection successful.')
+                                    : switch (_connectionIssue) {
+                                        SignInIssue.configuration => zh ? '此版本的 Google 登录配置不可用，请更新 Pebble。' : 'Google sign-in is not configured for this build. Update Pebble.',
+                                        SignInIssue.network => zh ? '暂时无法连接 Google，请检查网络后重试。' : 'Could not reach Google. Check your network and retry.',
+                                        SignInIssue.denied => zh ? 'Google 拒绝了此次访问。请检查所选账号的授权或组织政策。' : 'Google declined access. Check the account permissions or organization policy.',
+                                        SignInIssue.needsReauth => zh ? '本机没有可用的 Google 授权。请点「重新授权此 Google 邮箱」，不用删除账户。' : 'There is no usable Google authorization on this device. Reconnect this Google mailbox; do not delete it.',
+                                        _ => zh ? '无法连接。请在现有客户端检查已保存的连接设置后重试。' : 'Could not connect. Check the saved settings in the existing client and retry.',
+                                      },
+                              ),
+                            ),
+                          const SizedBox(height: 20),
+                          if (_account.provider == 'imap' ||
+                              _account.provider == 'pop3') ...[
+                            PebbleActionLine(buttonKey:const ValueKey('open-account-draft'),title:zh
+                                    ? '检测草稿收信设置'
+                                    : 'Check draft incoming settings',leading:Icon(CupertinoIcons.slider_horizontal_3,size:18),onPressed:current && !_working
+                                  ? _testDraftConnection
+                                  : null),
+                            PebbleActionLine(buttonKey:const ValueKey('open-account-draft-smtp'),title:zh ? '检测草稿发信设置' : 'Check draft SMTP settings',leading:Icon(CupertinoIcons.paperplane,size:18),onPressed:current && !_working
+                                  ? () => _testDraftConnection(smtp: true)
+                                  : null),
+                            PebbleActionLine(buttonKey:const ValueKey('edit-account-password'),title:zh ? '更换邮件密码' : 'Replace mail password',leading:Icon(CupertinoIcons.lock,size:18),onPressed:current && !_working
+                                  ? _editPassword
+                                  : null),
+                            if (current && _passwordSaved)
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  zh
+                                      ? '已更换所选密码。'
+                                      : 'Selected password replaced.',
+                                ),
+                              ),
+                            PebbleActionLine(buttonKey:const ValueKey('edit-account-incoming'),title:zh
+                                    ? '收信设置（IMAP/POP3）'
+                                    : 'Incoming settings (IMAP/POP3)',leading:Icon(CupertinoIcons.tray,size:18),onPressed:current && !_working
+                                  ? _editIncoming
+                                  : null),
+                            if (current && (_incomingSaved || _incomingError))
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  _incomingSaved
+                                      ? (zh
+                                            ? '已保存收信设置。'
+                                            : 'Incoming settings saved.')
+                                      : (zh
+                                            ? '无法打开收信设置，请重试。'
+                                            : 'Could not open incoming settings. Please retry.'),
+                                ),
+                              ),
+                            PebbleActionLine(buttonKey:const ValueKey('edit-account-smtp'),title:zh ? '发信设置（SMTP）' : 'SMTP settings',leading:Icon(CupertinoIcons.paperplane,size:18),onPressed:current && !_working
+                                  ? _editSmtp
+                                  : null),
+                            if (current && (_smtpSaved || _smtpError))
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  _smtpSaved
+                                      ? (zh
+                                            ? '已保存发信设置。'
+                                            : 'SMTP settings saved.')
+                                      : (zh
+                                            ? '无法打开发信设置，请重试。'
+                                            : 'Could not open SMTP settings. Please retry.'),
+                                ),
+                              ),
+                            const SizedBox(height: 20),
+                          ],
+                          if (_account.provider == 'imap') ...[
+                            PebbleActionLine(buttonKey:const ValueKey('edit-sync-folders'),title:zh ? '同步文件夹' : 'Sync folders',leading:Icon(CupertinoIcons.folder,size:18),onPressed:current && !_working
+                                  ? () => _editImapControls(folders: true)
+                                  : null),
+                            PebbleActionLine(buttonKey:const ValueKey('edit-xoauth2'),title:'IMAP XOAUTH2',leading:Icon(CupertinoIcons.lock_shield,size:18),onPressed:current && !_working
+                                  ? () => _editImapControls(folders: false)
+                                  : null),
+                            if (current &&
+                                (_imapControlsSaved || _imapControlsError))
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  _imapControlsSaved
+                                      ? (zh
+                                            ? '已更新 IMAP 设置。'
+                                            : 'IMAP settings updated.')
+                                      : (zh
+                                            ? '无法打开 IMAP 设置，请重试。'
+                                            : 'Could not open IMAP settings. Please retry.'),
+                                ),
+                              ),
+                            const SizedBox(height: 16),
+                          ],
+                          if (_account.provider == 'gmail' ||
+                              _account.provider == 'outlook') ...[
+                            PebbleActionLine(buttonKey:const ValueKey('verify-oauth-identity'),title:zh?'验证邮箱身份':'Verify mailbox',leading:Icon(CupertinoIcons.person_crop_circle,size:18),onPressed:current && !_working
+                                  ? _verifyIdentity
+                                  : null),
+                            if (current && (_identitySaved || _identityError))
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  _identitySaved
+                                      ? (zh
+                                            ? '已更新邮箱信息，未保存的名称和标签保持不变。'
+                                            : 'Mailbox details updated. Unsaved names and labels are kept.')
+                                      : (zh
+                                            ? '无法打开邮箱验证，请重试。'
+                                            : 'Could not open mailbox verification. Please retry.'),
+                                ),
+                              ),
+                            const SizedBox(height: 16),
+                          ],
+                          PebbleSectionCaption(zh?'高级设置':'Advanced', key: _advanced),
+                          PebbleActionLine(buttonKey:const ValueKey('edit-account-proxy'),title:zh ? '账户代理设置' : 'Account proxy settings',leading:Icon(CupertinoIcons.globe,size:18),onPressed:current && !_working ? _editProxy : null),
+                          if (_proxyError)
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                zh ? '无法打开代理设置，请重试。' : 'Could not open proxy settings. Please retry.',
+                              ),
+                            ),
+                          const SizedBox(height: 20),
+                          PebbleSectionCaption(zh?'移除此账户':'Remove this account'),
                           CupertinoButton(
                             key: const ValueKey('delete-local-account'),
                             foregroundColor: CupertinoColors.destructiveRed
@@ -1143,5 +1060,34 @@ class _AccountNameEditorState extends State<_AccountNameEditor> {
         );
       },
     );
+  }
+}
+
+class _ForegroundGmailControl extends StatefulWidget {
+  const _ForegroundGmailControl({required this.directory,required this.id,required this.active,required this.zh});
+  final String directory,id; final bool active,zh;
+  @override State<_ForegroundGmailControl> createState()=>_ForegroundGmailControlState();
+}
+class _ForegroundGmailControlState extends State<_ForegroundGmailControl> {
+  bool? enabled; bool saving=false,failed=false;
+  @override void initState(){ super.initState(); _load(); }
+  Future<void> _load() async {
+    try { final value=await iosGmailReceive.enabled(widget.directory,widget.id);
+      if(mounted) setState(()=>enabled=value);
+    } catch (_) { if(mounted) setState(()=>failed=true); }
+  }
+  Future<void> _choose(bool value) async {
+    setState(() {saving=true;failed=false;});
+    try { await iosGmailReceive.choose(widget.directory,widget.id,value?'always':'off');
+      if(mounted) setState(()=>enabled=value);
+    } catch (_) { if(mounted) setState(()=>failed=true); }
+    finally { if(mounted) setState(()=>saving=false); }
+  }
+  @override Widget build(BuildContext context) {
+    final zh=widget.zh;
+    return CupertinoListTile(
+      title:Text(zh?'打开时自动收取':'Receive when Pebble opens'),
+      subtitle:Text(failed?(zh?'无法读取收件偏好':'Receive preference unavailable'):(zh?'仅收取此 Gmail，不授权编辑或发送':'This Gmail only. Does not grant editing or sending.')),
+      trailing:CupertinoSwitch(value:enabled??false,onChanged:enabled!=null&&widget.active&&!saving?_choose:null));
   }
 }

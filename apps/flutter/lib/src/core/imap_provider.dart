@@ -424,6 +424,23 @@ class ImapProvider implements ImapSyncProvider, ImapWriteProvider {
     }
   }
 
+  // enough_mail re-encodes the final command-path component; preserve parent wire encoding.
+  String _commandTargetPath(String mailbox) {
+    final client = _requireClient;
+    if (client.serverInfo.supportsUtf8) return mailbox;
+    final separator = client.serverInfo.pathSeparator ?? '/';
+    final index = mailbox.lastIndexOf(separator);
+    final start = index < 0 ? 0 : index + separator.length;
+    final component = mailbox.substring(start);
+    final decodedComponent = Mailbox(
+      encodedName: component,
+      encodedPath: component,
+      flags: [],
+      pathSeparator: separator,
+    ).name;
+    return mailbox.substring(0, start) + decodedComponent;
+  }
+
   @override
   Future<ImapMailboxStatus> getMailboxStatus(String mailbox) async {
     final box = await _select(mailbox);
@@ -806,10 +823,10 @@ class ImapProvider implements ImapSyncProvider, ImapWriteProvider {
     // UID MOVE first; only a server refusal (NO/BAD) falls back to
     // COPY + STORE \Deleted + EXPUNGE.
     try {
-      final knownDest = _mailboxes[destMailbox];
-      final result = knownDest != null
-          ? await client.uidMove(sequence, targetMailbox: knownDest)
-          : await client.uidMove(sequence, targetMailboxPath: destMailbox);
+      final result = await client.uidMove(
+        sequence,
+        targetMailboxPath: _commandTargetPath(destMailbox),
+      );
       final movedUid = _copyUidDestination(result, uid);
       if (movedUid != null) return movedUid;
       final effectiveHeader = header;
@@ -843,10 +860,10 @@ class ImapProvider implements ImapSyncProvider, ImapWriteProvider {
     } else {
       final GenericImapResult copyResult;
       try {
-        final knownDest = _mailboxes[destMailbox];
-        copyResult = knownDest != null
-            ? await client.uidCopy(sequence, targetMailbox: knownDest)
-            : await client.uidCopy(sequence, targetMailboxPath: destMailbox);
+        copyResult = await client.uidCopy(
+          sequence,
+          targetMailboxPath: _commandTargetPath(destMailbox),
+        );
       } catch (e) {
         throw ImapMailException(e.toString());
       }
@@ -962,16 +979,11 @@ class ImapProvider implements ImapSyncProvider, ImapWriteProvider {
   ) async {
     final client = _requireClient;
     try {
-      final known = _mailboxes[mailbox];
-      if (known != null) {
-        await client.appendMessageText(text, flags: flags, targetMailbox: known);
-      } else {
-        await client.appendMessageText(
-          text,
-          flags: flags,
-          targetMailboxPath: mailbox,
-        );
-      }
+      await client.appendMessageText(
+        text,
+        flags: flags,
+        targetMailboxPath: _commandTargetPath(mailbox),
+      );
     } catch (e) {
       throw ImapMailException(e.toString());
     }

@@ -5,6 +5,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_selector/file_selector.dart' show XTypeGroup;
 import 'package:flutter/foundation.dart' show ValueListenable;
 
+import 'pebble_secondary.dart';
 import 'document_files.dart';
 import 'pebble_form.dart';
 import 'mail_actions.dart';
@@ -210,12 +211,14 @@ class _ContactFilesPageState extends State<ContactFilesPage> {
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
-    child: CupertinoPageScaffold(
+    child: PebbleWorkspacePage(
+      area: PebbleArea.contacts,
       navigationBar: CupertinoNavigationBar(
         middle: Text(_zh ? '导入与导出联系人' : 'Import and export contacts'),
       ),
       child: PebbleFormBody(
         children: [
+              const PebbleRouteIntro('在通讯录与本机文件之间导入或导出。', 'Move contact information between your address book and local files.', inset: false),
           if (_invalid)
             PebbleFormStatus(
               _zh

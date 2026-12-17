@@ -91,13 +91,23 @@ String _encodeDisplayName(String name) {
     final escaped = name.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
     return '"$escaped"';
   }
-  // RFC 2047 encoded words, folded; chunks hold whole runes within
-  // 45 UTF-8 bytes so each word stays within 75 characters.
+  return _encodedWords(name);
+}
+
+String subjectHeader(String subject) {
+  validateHeaderValue('Subject', subject);
+  final plain = subject.length <= 989 &&
+      subject.codeUnits.every((c) => c >= 0x20 && c < 0x7f);
+  return 'Subject: ${plain ? subject : _encodedWords(subject)}\r\n';
+}
+
+// Keep Unicode scalars intact and leave space for "Subject: " on line one.
+String _encodedWords(String value) {
   final words = <String>[];
   var chunk = <int>[];
-  for (final rune in name.runes) {
+  for (final rune in value.runes) {
     final bytes = utf8.encode(String.fromCharCode(rune));
-    if (chunk.isNotEmpty && chunk.length + bytes.length > 45) {
+    if (chunk.length + bytes.length > (words.isEmpty ? 42 : 45)) {
       words.add('=?utf-8?b?${base64Encode(chunk)}?=');
       chunk = <int>[];
     }
@@ -200,11 +210,10 @@ String writeCommonHeaders(
   for (final addr in bcc) {
     _validateEmailAddress('Bcc', addr);
   }
-  validateHeaderValue('Subject', subject);
   if (inReplyTo != null) validateHeaderValue('In-Reply-To', inReplyTo);
   final out = StringBuffer();
   out.write('To: ${to.map(formatAddress).join(', ')}\r\n');
-  out.write('Subject: $subject\r\n');
+  out.write(subjectHeader(subject));
   if (cc.isNotEmpty) {
     out.write('Cc: ${cc.map(formatAddress).join(', ')}\r\n');
   }
@@ -222,25 +231,36 @@ String writeCommonHeaders(
   return out.toString();
 }
 
+// Keep the 7-bit representation for small ASCII bodies. Rich quotations
+// may produce long HTML lines and non-ASCII text, so encode those parts
+// before placing them in the raw Gmail/IMAP draft MIME.
+String _rawTextPart(String subtype, String body) {
+  final normalized = body.replaceAll(RegExp(r'\r\n?|\n'), '\r\n');
+  final header = 'Content-Type: text/$subtype; charset=utf-8\r\n';
+  final needsEncoding = normalized.codeUnits.any(
+    (c) => c >= 0x7f || (c < 0x20 && c != 9 && c != 10 && c != 13),
+  ) || normalized.split('\r\n').any((line) => line.length > 998);
+  if (!needsEncoding) return '$header\r\n$normalized\r\n';
+  final b64 = base64Encode(utf8.encode(normalized));
+  final part = StringBuffer('$header'
+      'Content-Transfer-Encoding: base64\r\n\r\n');
+  for (var start = 0; start < b64.length; start += 76) {
+    final end = start + 76;
+    part.write(b64.substring(start, end < b64.length ? end : b64.length));
+    part.write('\r\n');
+  }
+  return part.toString();
+}
+
 /// append_body (gmail.rs).
 String appendBody(String bodyText, String? bodyHtml) {
-  final out = StringBuffer();
-  if (bodyHtml != null) {
-    final boundary = newMimeBoundary('pebble-gmail-boundary');
-    out.write('Content-Type: multipart/alternative; boundary="$boundary"\r\n\r\n');
-    out.write(
-      '--$boundary\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n$bodyText\r\n',
-    );
-    out.write(
-      '--$boundary\r\nContent-Type: text/html; charset=utf-8\r\n\r\n$bodyHtml\r\n',
-    );
-    out.write('--$boundary--\r\n');
-  } else {
-    out.write('Content-Type: text/plain; charset=utf-8\r\n\r\n');
-    out.write(bodyText);
-    out.write('\r\n');
-  }
-  return out.toString();
+  final text = _rawTextPart('plain', bodyText);
+  if (bodyHtml == null || bodyHtml.trim().isEmpty) return text;
+  final boundary = newMimeBoundary('pebble-gmail-boundary');
+  return 'Content-Type: multipart/alternative; boundary="$boundary"\r\n\r\n'
+      '--$boundary\r\n$text'
+      '--$boundary\r\n${_rawTextPart('html', bodyHtml)}'
+      '--$boundary--\r\n';
 }
 
 String guessMimeType(String filename) {

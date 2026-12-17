@@ -85,6 +85,7 @@ Future<void> pumpMailbox(
 }
 
 Future<void> chooseArchive(WidgetTester tester) async {
+  await tester.ensureVisible(find.byKey(const ValueKey('account-work')));
   await tester.tap(find.byKey(const ValueKey('account-work')));
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const ValueKey('choose-folder')));
@@ -115,6 +116,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Team mailbox'), findsOneWidget);
       expect(find.text('Sender Name'), findsNothing);
+      await tester.ensureVisible(find.byKey(const ValueKey('account-work')));
       await tester.tap(find.byKey(const ValueKey('account-work')));
       await tester.pumpAndSettle();
       expect(
@@ -183,6 +185,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Folders: Archive'), findsOneWidget);
       expect(find.text('Project update'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const ValueKey('all-mailboxes')));
       await tester.tap(find.byKey(const ValueKey('all-mailboxes')));
       await tester.pumpAndSettle();
       expect(calls.last, (null, null, 0));
@@ -203,12 +206,14 @@ void main() {
       },
     );
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('account-work')));
     await tester.tap(find.byKey(const ValueKey('account-work')));
     await tester.pump();
     // Switching accounts keeps the current list on screen while the
     // new account loads in the background: no spinner, no blanking.
     expect(find.byType(CupertinoActivityIndicator), findsNothing);
     expect(find.text('Other message'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('account-personal')));
     await tester.tap(find.byKey(const ValueKey('account-personal')));
     await tester.pumpAndSettle();
     old.complete(const MessagePage(messages: [first], hasMore: false));
@@ -231,8 +236,10 @@ void main() {
       },
     );
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('account-work')));
     await tester.tap(find.byKey(const ValueKey('account-work')));
     await tester.pump();
+    await tester.ensureVisible(find.byKey(const ValueKey('account-personal')));
     await tester.tap(find.byKey(const ValueKey('account-personal')));
     await tester.pumpAndSettle();
     old.complete([archive]);
@@ -294,6 +301,7 @@ void main() {
           const MessagePage(messages: [first], hasMore: false),
     );
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('account-work')));
     await tester.tap(find.byKey(const ValueKey('account-work')));
     await tester.pumpAndSettle();
     // A failed folder load keeps the current list on screen: no error
@@ -302,8 +310,10 @@ void main() {
     expect(find.textContaining('secret.db'), findsNothing);
     expect(find.text('Project update'), findsOneWidget);
     // Selecting the account again retries the load.
+    await tester.ensureVisible(find.byKey(const ValueKey('account-personal')));
     await tester.tap(find.byKey(const ValueKey('account-personal')));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('account-work')));
     await tester.tap(find.byKey(const ValueKey('account-work')));
     await tester.pumpAndSettle();
     expect(find.text('Project update'), findsOneWidget);

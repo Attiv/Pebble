@@ -9,6 +9,8 @@ import 'package:pebble/src/core/account_admin.dart';
 import 'package:pebble/src/core/backup.dart';
 import 'package:pebble/src/core/credential_store.dart';
 import 'package:pebble/src/core/passphrase.dart';
+import 'package:pebble/src/core/oauth.dart';
+import 'package:pebble/src/core/oauth_interactive.dart';
 import 'package:pebble/src/core/pebble_crypto.dart';
 import 'package:pebble/src/core/raw_message.dart';
 import 'package:pebble/src/core/store_write.dart';
@@ -203,6 +205,26 @@ void main() {
     store2.close();
   });
 
+  test('iPhone encrypted restore skips desktop/unbound Gmail tokens but accepts matching iOS only',() async {
+    for(final (id,binding) in [('old',null),('mac','desktop'),('ios','phone')]) {
+      store.insertFullAccount(FullAccountRecord(id:id,email:'$id@example.invalid',displayName:id,provider:'gmail',color:null,providerDisplayName:null,accountLabel:null,createdAt:1,updatedAt:1));
+      await creds.storeAccountAuthData(id,utf8.encode(jsonEncode({'access_token':'fixture',if(binding!=null)'oauth_client_id':binding})));
+    }
+    final backup=await core.buildBackupData('test-passphrase');
+    final (other,otherCreds,otherCrypto)=await fixture(dir,'phone');
+    addTearDown(other.close);
+    final target=BackupCoreService(store:other,creds:otherCreds,crypto:otherCrypto,iosGoogleClient:()=>'phone');
+    await target.restoreBackupData(backup,'test-passphrase');
+    for(final id in ['old','mac']){
+      expect(await otherCreds.loadAccountAuthData(id),isNull);expect(other.getSyncStateRaw(id)?['needs_reauth'],isTrue);
+    }
+    final rebound=await VerifiedOAuthRegistration(provider:'gmail',displayName:'',accountLabel:null,identity:const OAuthMailboxIdentity(subject:'gmail:v',email:'mac@example.invalid'), credentials:StoredOAuthAuthData(accessToken:'new',oauthClientId:'phone')).save(AccountAdminService(other,otherCreds,otherCrypto),other,reconnectAccountId:'mac');
+    expect(rebound.id,'mac');
+    expect(other.getSyncStateRaw('mac')?['needs_reauth'],isNull);
+    expect(await otherCreds.loadAccountAuthData('ios'),isNotNull);
+    expect(await otherCreds.loadAccountAuthData(accountId),isNotNull,reason:'unrelated IMAP unaffected');
+  });
+
   test('encrypted restore carries credentials and rejects retargeting',
       () async {
     final data = await core.buildBackupData('fixture-backup-key');
@@ -225,6 +247,40 @@ void main() {
     );
     expect(store.getAuthDataCiphertext(accountId), before);
     store2.close();
+  });
+
+  test('offline WebDAV round-trip checks, uploads and previews a settings backup', () async {
+    final methods = <String>[];
+    late Uint8List uploaded;
+    final session = BackupSessionService(
+      store: store, creds: creds, core: core,
+      client: MockClient((req) async {
+        methods.add(req.method);
+        expect(req.url.host, 'pebble.invalid');
+        switch (req.method) {
+          case 'PROPFIND':
+            expect(req.headers['Depth'], '0');
+            return http.Response('', 207);
+          case 'PUT':
+            expect(req.url.path, '/test/$settingsBackupFilename');
+            uploaded = Uint8List.fromList(req.bodyBytes);
+            return http.Response('', 201);
+          case 'GET':
+            expect(req.url.path, '/test/$settingsBackupFilename');
+            return http.Response.bytes(uploaded, 200);
+          default:
+            throw StateError('Unexpected mock request');
+        }
+      }),
+    );
+    const request = WebDavRequest(url: 'https://pebble.invalid/test',
+        username: 'fixture', password: 'fixture-only');
+    await session.testWebdavConnection(request);
+    await session.backupToWebdav(request, const BackupEncryption(includeCredentials: false));
+    final downloaded = await session.downloadWebdavBackup(request);
+    expect(downloaded, orderedEquals(uploaded));
+    expect(session.previewSettingsBackup(downloaded).accountCount, 1);
+    expect(methods, ['PROPFIND', 'PUT', 'GET']);
   });
 
   test('auto-backup settings validate and run on interval', () async {

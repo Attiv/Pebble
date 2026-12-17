@@ -121,7 +121,7 @@ void main() {
       );
     });
 
-    test('always builds multipart/alternative, html falls back to text', () {
+    test('plain mail does not advertise an HTML alternative', () {
       final raw = utf8.decode(buildSmtpMessage(
         from: const EmailAddress(name: 'Me', address: 'me@example.com'),
         to: const ['you@example.com'],
@@ -134,11 +134,10 @@ void main() {
       expect(raw, startsWith('From: Me <me@example.com>\r\n'));
       expect(raw, contains('To: you@example.com\r\n'));
       expect(raw, contains('Date: Fri, 02 Jan 2026 03:04:05 +0000\r\n'));
-      expect(raw, contains('Content-Type: multipart/alternative;'));
+      expect(raw, isNot(contains('Content-Type: multipart/alternative;')));
       expect(raw, contains('Content-Type: text/plain; charset=utf-8'));
-      expect(raw, contains('Content-Type: text/html; charset=utf-8'));
-      // The html part falls back to the text body: two copies.
-      expect('plain body'.allMatches(raw).length, 2);
+      expect(raw, isNot(contains('Content-Type: text/html; charset=utf-8')));
+      expect('plain body'.allMatches(raw).length, 1);
     });
 
     test('sender wire name is encoded, envelope address unchanged', () {

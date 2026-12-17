@@ -17,7 +17,10 @@ enum PebbleToastKind { info, success, error }
 abstract final class PebbleToast {
   static _PebbleToastHostState? _host;
 
-  static void show(String message, {PebbleToastKind kind = PebbleToastKind.info}) {
+  static void show(
+    String message, {
+    PebbleToastKind kind = PebbleToastKind.info,
+  }) {
     _host?.add(message, kind);
   }
 }
@@ -123,23 +126,35 @@ class _ToastCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: entry.leaving ? 0 : 1),
-      duration: PebbleMotion.fadeIn,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : PebbleMotion.fadeIn,
       curve: PebbleMotion.curve,
       child: Container(
         margin: const EdgeInsets.only(top: 8),
         constraints: const BoxConstraints(minWidth: 280, maxWidth: 420),
         decoration: BoxDecoration(
           color: PebbleColors.card.resolveFrom(context),
-          borderRadius: BorderRadius.circular(PebbleRadius.lg),
+          borderRadius: BorderRadius.circular(PebbleRadius.card),
           boxShadow: PebbleShadows.popover,
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(PebbleRadius.lg),
+          borderRadius: BorderRadius.circular(PebbleRadius.card),
           child: Row(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Container(width: 3, color: _edge),
+              const SizedBox(width: 14),
+              Icon(
+                switch (entry.kind) {
+                  PebbleToastKind.success => CupertinoIcons.checkmark_circle,
+                  PebbleToastKind.error =>
+                    CupertinoIcons.exclamationmark_circle,
+                  PebbleToastKind.info => CupertinoIcons.info_circle,
+                },
+                size: 19,
+                color: _edge,
+              ),
               Flexible(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
@@ -158,16 +173,18 @@ class _ToastCard extends StatelessWidget {
                   ),
                 ),
               ),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: onClose,
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Icon(
-                    CupertinoIcons.xmark,
-                    size: 12,
-                    color: PebbleColors.textSecondary.resolveFrom(context),
-                  ),
+              CupertinoButton(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(48, 48),
+                onPressed: onClose,
+                child: Icon(
+                  CupertinoIcons.xmark,
+                  size: 14,
+                  semanticLabel:
+                      Localizations.localeOf(context).languageCode == 'zh'
+                      ? '关闭'
+                      : 'Close',
+                  color: PebbleColors.textSecondary.resolveFrom(context),
                 ),
               ),
             ],

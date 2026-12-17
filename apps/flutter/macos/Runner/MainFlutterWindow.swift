@@ -246,6 +246,10 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
   /// running for sync and notifications; quit stays on Cmd+Q and the tray.
   private func installCloseMenuItem() {
     guard let mainMenu = NSApp.mainMenu else { return }
+    if let settings = mainMenu.items.first?.submenu?.items.first(where: { $0.keyEquivalent == "," }) {
+      settings.target = self
+      settings.action = #selector(openSettingsFromMenu)
+    }
     let item = NSMenuItem(
       title: Self.closeMenuTitle,
       action: #selector(closeFromMenu),
@@ -267,6 +271,11 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
 
   private static let closeMenuTitle = "Hide Pebble"
 
+  @objc private func openSettingsFromMenu() {
+    showForExternalActivation()
+    windowChannel?.invokeMethod("openSettings", arguments: nil)
+  }
+
   @objc private func closeFromMenu() {
     // Never terminate here: the window goes away, Pebble keeps running.
     startupVisibilityPending = false
@@ -279,6 +288,13 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
   /// window and Pebble keeps running in the background.
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+    // AppKit can consume Command-period as Cancel before Flutter gets a key event.
+    if event.type == .keyDown,
+      mods.intersection([.command, .shift, .option, .control]) == .command,
+      event.charactersIgnoringModifiers == "." || event.keyCode == 47 {
+      if !event.isARepeat { openSettingsFromMenu() }
+      return true
+    }
     if event.type == .keyDown,
       mods.contains(.command), !mods.contains(.shift),
       !mods.contains(.option), !mods.contains(.control),

@@ -1,6 +1,8 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
+import 'pebble_secondary.dart';
+import 'pebble_touch.dart';
 import 'account_colors.dart';
 import 'pebble_form.dart';
 
@@ -119,23 +121,22 @@ class _AccountColorEditorState extends State<AccountColorEditor> {
           padding: EdgeInsets.only(bottom: keyboard),
           child: SafeArea(
             child: Center(
-              heightFactor: 1,
+              heightFactor: PebbleTouch.enabled ? 1 : null,
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   maxWidth: 600,
                   maxHeight:
                       (MediaQuery.sizeOf(context).height - keyboard) * .85,
                 ),
-                child: CupertinoPopupSurface(
+                child: PebbleEditorSurface(settings: true,
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(20),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        PebbleFormTitle(
-  zh ? '账户颜色' : 'Account color',
-),
+                        PebbleEditorHeading(
+  zh ? '账户颜色' : 'Account color', section:zh?'邮箱标识':'Mailbox identity', icon: CupertinoIcons.paintbrush),
                         const SizedBox(height: 16),
                         Text(widget.email, textDirection: TextDirection.ltr),
                         const SizedBox(height: 16),
@@ -217,9 +218,9 @@ class _AccountColorEditorState extends State<AccountColorEditor> {
                             ),
                           ),
                         const SizedBox(height: 20),
-                        CupertinoButton.filled(
+                        pebblePrimaryButton(
+                          context,
                           key: const ValueKey('save-account-color'),
-                          foregroundColor: const Color(0xff1e1e1e),
                           onPressed: _current && !_saving && _dirty
                               ? _save
                               : null,

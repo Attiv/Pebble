@@ -195,7 +195,7 @@ class _MessageAttachmentsState extends State<MessageAttachments> {
           return DecoratedBox(
             decoration: BoxDecoration(
               color: PebbleColors.secondaryFill.resolveFrom(context),
-              borderRadius: BorderRadius.circular(PebbleRadius.md),
+              borderRadius: BorderRadius.circular(PebbleRadius.control),
             ),
             child: const SizedBox(
               width: 76,
@@ -205,7 +205,7 @@ class _MessageAttachmentsState extends State<MessageAttachments> {
           );
         }
         return ClipRRect(
-          borderRadius: BorderRadius.circular(PebbleRadius.md),
+          borderRadius: BorderRadius.circular(PebbleRadius.control),
           child: Image.memory(bytes, height: 76, fit: BoxFit.cover),
         );
       },
@@ -325,8 +325,8 @@ class _MessageAttachmentsState extends State<MessageAttachments> {
             padding: const EdgeInsets.only(top: 8),
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: PebbleColors.secondaryFill.resolveFrom(context),
-                borderRadius: BorderRadius.circular(PebbleRadius.xl),
+                color: PebbleColors.sunken.resolveFrom(context),
+                borderRadius: BorderRadius.circular(PebbleRadius.card),
               ),
               child: Padding(
                 padding: const EdgeInsets.symmetric(

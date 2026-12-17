@@ -387,7 +387,8 @@ void main() {
       await tap(tester, find.widgetWithText(CupertinoDialogAction, 'Replace'));
       expect(text(tester, 'compose-subject'), 'Template subject');
       expect(text(tester, 'compose-body'), 'Literal <b>text</b>\n中文');
-      expect(text(tester, 'compose-to'), 'recipient@example.invalid');
+      expect(find.byKey(const ValueKey('compose-to-chip-0')), findsOneWidget);
+      expect(find.text('recipient@example.invalid'), findsOneWidget);
       await tap(tester, find.widgetWithText(CupertinoButton, 'Save draft'));
       expect(actions.savedDraft!.bodyText, 'Literal <b>text</b>\n中文');
       await tester.pumpWidget(const SizedBox());

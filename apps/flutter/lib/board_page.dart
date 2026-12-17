@@ -4,11 +4,13 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 
+import 'pebble_secondary.dart';
 import 'mail_actions.dart';
 import 'board_note_editor.dart';
 import 'board_position_editor.dart';
 import 'board_reorder_editor.dart';
 import 'mailbox_page.dart' show AdjacentMailboxMessage;
+import 'pebble_touch.dart';
 import 'pebble_tokens.dart';
 import 'rust_api.dart';
 import 'shell_commands.dart';
@@ -214,7 +216,7 @@ class _BoardPageState extends State<BoardPage> {
                       maxHeight: MediaQuery.sizeOf(context).height * .85,
                     ),
                     child: CupertinoActionSheet(
-                      title: Text(chinese ? '卡片操作' : 'Card actions'),
+                      title: PebbleEditorHeading(chinese ? '卡片操作' : 'Card actions',icon:CupertinoIcons.square_grid_2x2),
                       message: Text(
                         !valid
                             ? (chinese
@@ -521,6 +523,7 @@ class _BoardPageState extends State<BoardPage> {
     );
 
     return CupertinoPageScaffold(
+      backgroundColor: CupertinoTheme.of(context).scaffoldBackgroundColor.a == 0 ? null : PebbleColors.sidebar.resolveFrom(context),
       navigationBar: CupertinoNavigationBar(
         middle: Text(chinese ? '看板' : 'Board'),
         backgroundColor: CupertinoTheme.of(context).barBackgroundColor,
@@ -541,8 +544,9 @@ class _BoardPageState extends State<BoardPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (ready || !PebbleTouch.enabled)
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
               child: Text(
                 ready
                     ? (account?.email ?? (chinese ? '所有邮箱' : 'All Mailboxes'))
@@ -551,7 +555,7 @@ class _BoardPageState extends State<BoardPage> {
                           : 'Choose an available mailbox in Inbox'),
                 style: TextStyle(
                   color: label,
-                  fontSize: PebbleType.titleLarge,
+                  fontSize: PebbleTouch.enabled ? 16 : 15,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -587,6 +591,11 @@ class _BoardPageState extends State<BoardPage> {
                   ),
                 ),
               ),
+            if (!ready && PebbleTouch.enabled)
+              Expanded(child: Center(child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: PebbleTouchState(icon: CupertinoIcons.square_grid_2x2, title: chinese ? '还没有可用的看板' : 'Your board is waiting', detail: chinese ? '请在收件箱选择可用邮箱' : 'Choose an available mailbox in Inbox'),
+              ))),
             if (ready)
               Expanded(
                 child: LayoutBuilder(
@@ -1216,7 +1225,7 @@ class _BoardLaneState extends State<_BoardLane> {
                                       style: CupertinoTheme.of(context)
                                           .textTheme
                                           .textStyle,
-                                      child: CupertinoPopupSurface(
+                                      child: PebbleEditorSurface(
                                         child: ConstrainedBox(
                                           constraints: const BoxConstraints(
                                             maxWidth: 280,
@@ -1301,7 +1310,10 @@ class _BoardLaneState extends State<_BoardLane> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (_busy || _failed || _messages.isEmpty)
+                if (PebbleTouch.enabled && !_busy && !_failed && _messages.isEmpty)
+                  Center(child: Padding(padding: const EdgeInsets.symmetric(vertical: 28),
+                    child: PebbleTouchState(icon: CupertinoIcons.rectangle_on_rectangle, title: chinese ? '此列没有卡片。' : 'No cards in this column.')))
+                else if (_busy || _failed || _messages.isEmpty)
                   Semantics(
                     liveRegion: true,
                     child: Text(
@@ -1420,6 +1432,7 @@ class BoardCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final secondary = PebbleColors.textSecondary.resolveFrom(context);
+    final touch = PebbleTouch.enabled;
     final sender = message.fromName.trim().isEmpty
         ? message.fromAddress
         : message.fromName;
@@ -1441,29 +1454,29 @@ class BoardCard extends StatelessWidget {
           onFocusChange: onFocusChange,
           child: Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            padding: EdgeInsets.symmetric(horizontal: touch ? 15 : 12, vertical: touch ? 14 : 10),
             decoration: BoxDecoration(
               color: keyboardSelected
                   ? PebbleColors.sidebarActive.resolveFrom(context)
                   : PebbleColors.card.resolveFrom(context),
-              border: Border.all(
-                color: PebbleColors.border.resolveFrom(context),
-              ),
-              borderRadius: BorderRadius.circular(PebbleRadius.lg),
+              borderRadius: BorderRadius.circular(PebbleRadius.card),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children:[
+                  if(!message.isRead) Padding(padding:const EdgeInsetsDirectional.only(end:8,top:6),
+                    child:DecoratedBox(decoration: BoxDecoration(shape:BoxShape.circle,color:PebbleColors.accent.resolveFrom(context)),child:const SizedBox.square(dimension:7))),
+                  Expanded(child: Text(
                   subject,
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: PebbleType.body,
-                    fontWeight: FontWeight.w600,
+                  style: TextStyle(
+                    fontSize: touch ? 16 : PebbleType.body,
+                    fontWeight: message.isRead ? FontWeight.w500 : FontWeight.w600,
                   ),
-                ),
-                const SizedBox(height: 4),
+                ))]),
+                const SizedBox(height: 8),
                 Row(
                   children: [
                     Expanded(
@@ -1472,19 +1485,19 @@ class BoardCard extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: PebbleType.snippet,
+                          fontSize: touch ? 14 : PebbleType.snippet,
                           color: secondary,
                         ),
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Flexible(
+                    Expanded(
                       child: Text(
                         _date(context),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.end,
-                        style: TextStyle(fontSize: 11, color: secondary),
+                        style: TextStyle(fontSize: touch ? 13 : 12, color: secondary),
                       ),
                     ),
                   ],

@@ -2,9 +2,11 @@ import 'dart:typed_data';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
 import 'attachment_export.dart';
 import 'rust_api.dart';
+import 'src/core/platform_services.dart' show ProfileDatabaseMissing;
 
 const profileChannel = MethodChannel('com.vitta.pebble/profile');
 Future<void>? _bridgeInitialization;
@@ -18,8 +20,39 @@ Future<void> pruneExpiredProfileExports() async {
   }
 }
 
+/// Only an iOS container positively identified as unused by the native host
+/// gets this recovery action. Ordinary read or authorization failures do not.
+class FirstIosProfileRequired implements Exception {
+  const FirstIosProfileRequired(this.create);
+  final Future<void> Function() create;
+}
+
+Future<List<AccountSummary>> _mailboxAccounts(String directory) async {
+  try {
+    return await listAccountsFromProfile(profileDir: directory);
+  } on ProfileDatabaseMissing {
+    if (Platform.isIOS) {
+      // A failed probe must not reclassify an unknown IO error as a fresh install.
+      bool? available;
+      try {
+        available = await profileChannel.invokeMethod<bool>(
+          'canCreateFirstProfile',
+        );
+      } on PlatformException {
+        available = false;
+      }
+      if (available == true) {
+        throw FirstIosProfileRequired(
+          () => profileChannel.invokeMethod<void>('createFirstProfile'),
+        );
+      }
+    }
+    rethrow;
+  }
+}
+
 Future<List<AccountSummary>> loadProfileAccounts() async {
-  return listAccountsFromProfile(profileDir: await loadProfileDirectory());
+  return _mailboxAccounts(await loadProfileDirectory());
 }
 
 typedef LoadSyncAccounts =
@@ -28,7 +61,7 @@ typedef LoadSyncAccounts =
 Future<({String directory, List<AccountSummary> accounts})>
 loadProfileSyncAccounts() async {
   final directory = await loadProfileDirectory();
-  final accounts = await listAccountsFromProfile(profileDir: directory);
+  final accounts = await _mailboxAccounts(directory);
   return (directory: directory, accounts: accounts);
 }
 
@@ -51,17 +84,17 @@ Future<List<FolderSummary>> loadProfileFolders(String accountId) async {
   );
 }
 
+/// Badge and mailbox reads are protected by the same iOS admission gate.
 Future<MailboxUnreadCounts> loadProfileUnreadCounts({
   required String directory,
   required String? accountId,
 }) async {
-  if (await loadProfileDirectory() != directory) {
+  bool active() =>
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+  if (Platform.isIOS && !active()) throw StateError('Unread counts are paused');
+  if (await loadProfileDirectory() != directory)
     throw StateError('Profile changed');
-  }
-  return getMailboxUnreadCountsFromProfile(
-    profileDir: directory,
-    accountId: accountId,
-  );
+  return getMailboxUnreadCountsFromProfile(profileDir: directory, accountId: accountId);
 }
 
 Future<List<MessageLabels>> loadProfileMessageLabels({

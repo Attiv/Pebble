@@ -1,6 +1,8 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
+import 'pebble_secondary.dart';
+import 'pebble_touch.dart';
 import 'mail_actions.dart';
 import 'pebble_form.dart';
 import 'rust_api.dart';
@@ -197,7 +199,7 @@ class _AccountProxyEditorState extends State<AccountProxyEditor> {
             ),
             child: SafeArea(
               child: Center(
-                heightFactor: 1,
+                heightFactor: PebbleTouch.enabled ? 1 : null,
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
                     maxWidth: 600,
@@ -206,16 +208,15 @@ class _AccountProxyEditorState extends State<AccountProxyEditor> {
                             MediaQuery.viewInsetsOf(context).bottom) *
                         .85,
                   ),
-                  child: CupertinoPopupSurface(
+                  child: PebbleEditorSurface(settings: true,
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.all(20),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          PebbleFormTitle(
-                            zh ? '账户代理设置' : 'Account proxy settings',
-                          ),
+                          PebbleEditorHeading(
+                            zh ? '账户代理设置' : 'Account proxy settings', section:zh?'连接策略':'Connection policy', icon: CupertinoIcons.globe),
                           PebbleFormNote(widget.account.email),
                           if (!current)
                             PebbleFormNote(
@@ -327,9 +328,9 @@ class _AccountProxyEditorState extends State<AccountProxyEditor> {
                                 ),
                               ),
                             const SizedBox(height: 20),
-                            CupertinoButton.filled(
+                            pebblePrimaryButton(
+                              context,
                               key: const ValueKey('save-account-proxy'),
-                              foregroundColor: const Color(0xff1e1e1e),
                               onPressed: !_saving && _dirty ? _save : null,
                               child: Text(
                                 _saving

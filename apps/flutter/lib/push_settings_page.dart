@@ -1,15 +1,30 @@
-import 'package:cupertino_ui/cupertino_ui.dart';
+import 'dart:io';
 
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'pebble_tokens.dart';
+
+import 'pebble_secondary.dart';
+import 'deep_settings_layout.dart';
 import 'mail_actions.dart';
 import 'profile_editing_consent.dart';
+import 'profile_accounts.dart';
 import 'pebble_form.dart';
 import 'rust_api.dart';
+import 'gmail_beta_page.dart';
 
 enum _PushOperation { register, watches, unregister, forgetQuarantine }
 
 class PushSettingsPage extends StatefulWidget {
-  const PushSettingsPage({super.key, required this.actions});
+  const PushSettingsPage({
+    super.key,
+    required this.actions,
+    this.loadGmailAccounts = loadProfileSyncAccounts,
+    this.gmailBetaSupported,
+  });
   final ProfileMailActions actions;
+  final LoadSyncAccounts loadGmailAccounts;
+  // Widget tests exercise this native route without opening a real profile.
+  final bool? gmailBetaSupported;
 
   @override
   State<PushSettingsPage> createState() => _PushSettingsPageState();
@@ -38,13 +53,20 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
       _settings != null &&
       (_enabled != _settings!.enabled ||
           _serverUrl.text != _settings!.serverUrl);
-  bool get _ready => _current && _authorized && !_busy;
+  bool get _writeCurrent => _current && _authorized && _actions.authorized;
+  bool get _ready => _writeCurrent && !_busy;
+  bool get _showGmailBeta =>
+      widget.gmailBetaSupported ??
+      (const bool.fromEnvironment('PEBBLE_GMAIL_INVITE_BETA') &&
+          Platform.isIOS);
 
   @override
   void initState() {
     super.initState();
     _actions.addListener(_sessionChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _actions.authorized) _load();
+    });
   }
 
   @override
@@ -57,15 +79,43 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
   void _sessionChanged() {
     if (!mounted || _invalid || !_authorized || _actions.authorized) return;
     setState(() {
-      _invalid = true;
+      _authorized = false;
       _settings = null;
+      _quarantinedWatches = 0;
+      _enabled = false;
       _serverUrl.clear();
       _status = null;
     });
   }
 
-  Future<void> _load() async {
-    if (!_current || _busy) return;
+  Future<void> _openGmailBeta() async {
+    if (!mounted || _busy || _dirty) return;
+    try {
+      final expected = await _actions.loadDirectory();
+      if (!mounted || _busy || _dirty || !identical(_actions, widget.actions)) {
+        return;
+      }
+      await Navigator.of(context).push<void>(
+        CupertinoPageRoute(
+          builder: (_) => GmailBetaPage(
+            directory: expected,
+            loadAccounts: widget.loadGmailAccounts,
+          ),
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _status = _zh
+              ? '暂时无法读取当前资料库。'
+              : 'The current library could not be read.',
+        );
+      }
+    }
+  }
+
+  Future<void> _load({bool userRequested = false}) async {
+    if (!_current || _busy || (!userRequested && !_actions.authorized)) return;
     setState(() {
       _busy = true;
       _status = null;
@@ -78,30 +128,38 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
         return;
       }
       _directory = directory;
-      if (!await allowProfileChanges(
-        context: context,
-        actions: _actions,
-        directory: directory,
-        isCurrent: () => _current,
-      )) {
+      if (userRequested) {
+        if (!await allowProfileChanges(
+          context: context,
+          actions: _actions,
+          directory: directory,
+          isCurrent: () => _current,
+          onUnavailable: () => setState(
+            () => _status = _zh ? '编辑权限未能建立；未更改普通推送设置。' : 'Editing could not start. Ordinary push settings were not changed.',
+          ),
+        )) {
+          return;
+        }
+      } else if (!_actions.authorized) {
         return;
       }
+      if (!mounted || !_current || !_actions.authorized) return;
       _authorized = true;
       final settings = await _actions.pushSettings(
         directory: directory,
-        isCurrent: () => _current,
+        isCurrent: () => _writeCurrent,
       );
-      if (!mounted || !_current) return;
+      if (!mounted || !_writeCurrent) return;
       var quarantined = 0;
       try {
         quarantined = await _actions.pushQuarantinedWatchCount(
           directory: directory,
-          isCurrent: () => _current,
+          isCurrent: () => _writeCurrent,
         );
       } catch (_) {
         // The count is advisory; settings stay usable without it.
       }
-      if (!mounted || !_current) return;
+      if (!mounted || !_writeCurrent) return;
       setState(() {
         _settings = settings;
         _quarantinedWatches = quarantined;
@@ -133,9 +191,9 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
         expected: expected,
         enabled: _enabled,
         serverUrl: _serverUrl.text,
-        isCurrent: () => _current,
+        isCurrent: () => _writeCurrent,
       );
-      if (!mounted || !_current) return;
+      if (!mounted || !_writeCurrent) return;
       setState(() {
         _settings = saved;
         _serverUrl.text = saved.serverUrl;
@@ -242,7 +300,7 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
           ],
         ),
       );
-      if (confirmed != true || !_current) return;
+      if (confirmed != true || !_writeCurrent) return;
       final PushSettings saved;
       final String status;
       switch (operation) {
@@ -250,19 +308,19 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
           saved = await _actions.registerPushDevice(
             directory: _directory!,
             expected: expected,
-            isCurrent: () => _current,
+            isCurrent: () => _writeCurrent,
           );
           status = _zh ? '设备已注册；可继续同步邮箱监听。' : 'Device registered. Sync mailbox watches to connect your accounts.';
         case _PushOperation.watches:
           final result = await _actions.syncPushWatches(
             directory: _directory!,
             expected: expected,
-            isCurrent: () => _current,
+            isCurrent: () => _writeCurrent,
           );
-          if (!mounted || !_current) return;
+          if (!mounted || !_writeCurrent) return;
           saved = await _actions.pushSettings(
             directory: _directory!,
-            isCurrent: () => _current,
+            isCurrent: () => _writeCurrent,
           );
           status = _zh
               ? '已同步 ${result.syncedCount} 个邮箱；${result.failedCount} 个失败。'
@@ -271,24 +329,24 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
           saved = await _actions.unregisterPushDevice(
             directory: _directory!,
             expected: expected,
-            isCurrent: () => _current,
+            isCurrent: () => _writeCurrent,
           );
           status = _zh ? '设备推送注册已移除。' : 'Device push registration removed.';
         case _PushOperation.forgetQuarantine:
           await _actions.forgetQuarantinedPushWatches(
             directory: _directory!,
-            isCurrent: () => _current,
+            isCurrent: () => _writeCurrent,
           );
-          if (!mounted || !_current) return;
+          if (!mounted || !_writeCurrent) return;
           saved = await _actions.pushSettings(
             directory: _directory!,
-            isCurrent: () => _current,
+            isCurrent: () => _writeCurrent,
           );
           status = _zh
               ? '已停止跟踪无法处理的监听。'
               : 'Unmanageable watches are no longer tracked.';
       }
-      if (!mounted || !_current) return;
+      if (!mounted || !_writeCurrent) return;
       setState(() {
         _settings = saved;
         if (operation == _PushOperation.forgetQuarantine) {
@@ -323,7 +381,8 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
     onPopInvokedWithResult: (popped, _) {
       if (!popped) _close();
     },
-    child: CupertinoPageScaffold(
+    child: PebbleWorkspacePage(
+      area: PebbleArea.device,
       navigationBar: CupertinoNavigationBar(
         middle: Text(_zh ? '推送设置' : 'Push settings'),
         trailing: CupertinoButton(
@@ -346,130 +405,175 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      _zh ? '启用推送设置' : 'Enable push notifications',
-                      style: CupertinoTheme.of(context)
-                          .textTheme
-                          .navTitleTextStyle,
+                    ToolTitle(
+                      _zh ? '后台新邮件提醒' : 'Background mail alerts',
+                      _zh ? '先保存中继地址，再注册此设备并同步邮箱监听。仅新来信触发提醒。' : 'Save the relay, register this device, then sync its mailbox watches. Only incoming mail triggers alerts.',
+                      icon: CupertinoIcons.bell,
                     ),
-                    CupertinoListTile.notched(
-                      title: Text(_zh ? '启用推送' : 'Enable push'),
-                      trailing: CupertinoSwitch(
-                        key: const ValueKey('push-enabled'),
-                        value: _enabled,
-                        onChanged: _ready
-                            ? (value) => setState(() => _enabled = value)
-                            : null,
+                    if (_showGmailBeta)
+                      CupertinoListTile(
+                        leading: const Icon(CupertinoIcons.bell),
+                        title: Text(_zh ? 'Gmail 锁屏提醒试用' : 'Gmail alerts beta'),
+                        subtitle: Text(
+                          _zh ? '独立于普通推送，不需要打开资料库编辑权限。' : 'Independent of ordinary push. No library editing required.',
+                        ),
+                        trailing: const Icon(CupertinoIcons.chevron_forward),
+                        key: const ValueKey('open-gmail-invite-beta'),
+                        onTap: _busy || _dirty ? null : _openGmailBeta,
                       ),
-                    ),
-                    PebbleFormField(
-  fieldKey: const ValueKey('push-server-url'),
-  controller: _serverUrl,
-  label: _zh ? '推送服务器 HTTPS 地址' : 'Push server HTTPS URL',
-  placeholder: 'https://push.example.com',
-  enabled: _ready,
-  keyboardType: TextInputType.url,
-  textDirection: TextDirection.ltr,
-  onChanged: (_) => setState(() => _status = null),
-),
-                    const SizedBox(height: 12),
-                    Text(
-                      _zh
-                          ? '服务器地址更改会清除旧注册凭据，并取消尚未完成的清单扫描；已记录的清理任务仍使用原中继。保存设置后，单独注册设备并同步邮箱监听。关闭此开关只停止新的监听同步；要移除服务器上的设备及监听，请使用移除注册。'
-                          : 'Changing the server clears its saved registration secret and cancels unfinished inventory discovery; recorded removals keep their original relay. After saving, register the device and sync mailbox watches separately. Disabling stops new watch syncs; use Remove registration to delete the device and watches on the server.',
-                    ),
+                    if (_settings == null && !_busy)
+                      pebblePrimaryButton(
+                        context,
+                        key: const ValueKey('manage-ordinary-push'),
+                        onPressed: _invalid
+                            ? null
+                            : () => _load(userRequested: true),
+                        child: Text(_zh ? '管理普通推送' : 'Manage ordinary push'),
+                      ),
                     if (_settings != null) ...[
-                      const SizedBox(height: 20),
-                      CupertinoListSection.insetGrouped(
-                        header: Text(_zh ? '设备状态' : 'Device status'),
+                      PebbleSectionCaption(
+                        _zh ? '连接中继' : 'Connect the relay',
+                      ),
+                      CupertinoListTile.notched(
+                        title: Text(_zh ? '启用推送' : 'Enable push'),
+                        trailing: CupertinoSwitch(
+                          key: const ValueKey('push-enabled'),
+                          value: _enabled,
+                          onChanged: _ready
+                              ? (value) => setState(() => _enabled = value)
+                              : null,
+                        ),
+                      ),
+                      PebbleFormField(
+                        fieldKey: const ValueKey('push-server-url'),
+                        controller: _serverUrl,
+                        label: _zh ? '推送服务器 HTTPS 地址' : 'Push server HTTPS URL',
+                        placeholder: 'https://push.example.com',
+                        enabled: _ready,
+                        keyboardType: TextInputType.url,
+                        textDirection: TextDirection.ltr,
+                        onChanged: (_) => setState(() => _status = null),
+                      ),
+                      const SizedBox(height: 12),
+                      SettingsDisclosure(
+                        label: _zh
+                            ? '更换服务器或停用时会怎样？'
+                            : 'What happens when the relay changes?',
+                        summary: null,
                         children: [
-                          CupertinoListTile.notched(
-                            title: Text(_zh ? '服务器注册' : 'Server registration'),
-                            additionalInfo: Text(
-                              _settings!.registered
-                                  ? (_zh ? '已注册' : 'Registered')
-                                  : (_zh ? '未注册' : 'Not registered'),
-                            ),
-                          ),
-                          CupertinoListTile.notched(
-                            title: Text(_zh ? '系统令牌' : 'System token'),
-                            additionalInfo: Text(
-                              _settings!.hasPushToken
-                                  ? (_zh ? '已保存' : 'Saved')
-                                  : (_zh ? '未保存' : 'Not saved'),
-                            ),
+                          Text(
+                            _zh
+                                ? '服务器地址更改会清除旧注册凭据，并取消尚未完成的清单扫描；已记录的清理任务仍使用原中继。保存设置后，单独注册设备并同步邮箱监听。关闭此开关只停止新的监听同步；要移除服务器上的设备及监听，请使用移除注册。'
+                                : 'Changing the server clears its saved registration secret and cancels unfinished inventory discovery; recorded removals keep their original relay. After saving, register the device and sync mailbox watches separately. Disabling stops new watch syncs; use Remove registration to delete the device and watches on the server.',
                           ),
                         ],
                       ),
-                    ],
-                    const SizedBox(height: 12),
-                    CupertinoButton.filled(
-                      key: const ValueKey('save-push-settings'),
-                      onPressed: _ready && _dirty ? _save : null,
-                      child: Text(_zh ? '保存推送设置' : 'Save push settings'),
-                    ),
-                    if (_settings != null) ...[
-                      const SizedBox(height: 12),
-                      if (_actions.pushRegistrationSupported)
-                        CupertinoButton(
-                          key: const ValueKey('register-push-device'),
-                          onPressed: _ready && !_dirty && _settings!.enabled
-                              ? () => _operate(_PushOperation.register)
-                              : null,
-                          child: Text(
-                            _zh ? '注册或更新此设备' : 'Register or update this device',
-                          ),
-                        )
-                      else
-                        Text(
-                          _zh ? '当前设备尚不支持原生推送令牌注册；iOS 和 Android 已接通。' : 'Native token registration is currently connected on iOS and Android.',
+                      if (_settings != null) ...[
+                        PebbleSectionCaption(
+                          _zh ? '设备注册' : 'Device registration',
                         ),
-                      CupertinoButton(
-                        key: const ValueKey('sync-push-watches'),
-                        onPressed:
-                            _ready &&
-                                !_dirty &&
-                                _settings!.enabled &&
+                        CupertinoListSection.insetGrouped(
+                  backgroundColor: CupertinoColors.transparent,
+                  decoration:BoxDecoration(color:PebbleColors.card.resolveFrom(context),borderRadius:BorderRadius.circular(PebbleRadius.card)),
+                          header: Text(_zh ? '设备状态' : 'Device status'),
+                          children: [
+                            CupertinoListTile.notched(
+                              title: Text(
+                                _zh ? '服务器注册' : 'Server registration',
+                              ),
+                              additionalInfo: Text(
                                 _settings!.registered
-                            ? () => _operate(_PushOperation.watches)
-                            : null,
-                        child: Text(_zh ? '同步邮箱监听' : 'Sync mailbox watches'),
-                      ),
-                      CupertinoButton(
-                        key: const ValueKey('unregister-push-device'),
-                        onPressed:
-                            _ready &&
-                                !_dirty &&
-                                (_settings!.registered ||
-                                    _settings!.hasPushToken)
-                            ? () => _operate(_PushOperation.unregister)
-                            : null,
-                        child: Text(
-                          _zh ? '移除设备推送注册' : 'Remove push registration',
-                        ),
-                      ),
-                      if (_quarantinedWatches > 0) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          _zh
-                              ? '有 $_quarantinedWatches 个旧版监听标识无法自动处理；它们不会再阻塞监听检查。'
-                              : '$_quarantinedWatches legacy watch IDs cannot be managed automatically. They no longer block watch checks.',
-                        ),
-                        CupertinoButton(
-                          key: const ValueKey('forget-quarantined-watches'),
-                          onPressed: _ready && !_dirty
-                              ? () => _operate(_PushOperation.forgetQuarantine)
-                              : null,
-                          child: Text(
-                            _zh ? '不再跟踪这些监听' : 'Stop tracking these watches',
-                          ),
+                                    ? (_zh ? '已注册' : 'Registered')
+                                    : (_zh ? '未注册' : 'Not registered'),
+                              ),
+                            ),
+                            CupertinoListTile.notched(
+                              title: Text(_zh ? '系统令牌' : 'System token'),
+                              additionalInfo: Text(
+                                _settings!.hasPushToken
+                                    ? (_zh ? '已保存' : 'Saved')
+                                    : (_zh ? '未保存' : 'Not saved'),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
-                      CupertinoButton(
-                        key: const ValueKey('reload-push-settings'),
-                        onPressed: _ready && !_dirty ? _load : null,
-                        child: Text(_zh ? '重新加载状态' : 'Reload status'),
+                      const SizedBox(height: 12),
+                      pebblePrimaryButton(
+                        context,
+                        key: const ValueKey('save-push-settings'),
+                        onPressed: _ready && _dirty ? _save : null,
+                        child: Text(_zh ? '保存推送设置' : 'Save push settings'),
                       ),
+                      if (_settings != null) ...[
+                        const SizedBox(height: 12),
+                        if (_actions.pushRegistrationSupported)
+                          CupertinoButton(
+                            key: const ValueKey('register-push-device'),
+                            onPressed: _ready && !_dirty && _settings!.enabled
+                                ? () => _operate(_PushOperation.register)
+                                : null,
+                            child: Text(
+                              _zh
+                                  ? '注册或更新此设备'
+                                  : 'Register or update this device',
+                            ),
+                          )
+                        else
+                          Text(
+                            _zh ? '当前设备尚不支持原生推送令牌注册；iOS 和 Android 已接通。' : 'Native token registration is currently connected on iOS and Android.',
+                          ),
+                        PebbleSectionCaption(
+                          _zh ? '邮箱监听' : 'Mailbox watches',
+                        ),
+                        CupertinoButton(
+                          key: const ValueKey('sync-push-watches'),
+                          onPressed:
+                              _ready &&
+                                  !_dirty &&
+                                  _settings!.enabled &&
+                                  _settings!.registered
+                              ? () => _operate(_PushOperation.watches)
+                              : null,
+                          child: Text(_zh ? '同步邮箱监听' : 'Sync mailbox watches'),
+                        ),
+                        CupertinoButton(
+                          key: const ValueKey('unregister-push-device'),
+                          onPressed:
+                              _ready &&
+                                  !_dirty &&
+                                  (_settings!.registered ||
+                                      _settings!.hasPushToken)
+                              ? () => _operate(_PushOperation.unregister)
+                              : null,
+                          child: Text(
+                            _zh ? '移除设备推送注册' : 'Remove push registration',
+                          ),
+                        ),
+                        if (_quarantinedWatches > 0) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            _zh
+                                ? '有 $_quarantinedWatches 个旧版监听标识无法自动处理；它们不会再阻塞监听检查。'
+                                : '$_quarantinedWatches legacy watch IDs cannot be managed automatically. They no longer block watch checks.',
+                          ),
+                          CupertinoButton(
+                            key: const ValueKey('forget-quarantined-watches'),
+                            onPressed: _ready && !_dirty
+                                ? () =>
+                                      _operate(_PushOperation.forgetQuarantine)
+                                : null,
+                            child: Text(
+                              _zh ? '不再跟踪这些监听' : 'Stop tracking these watches',
+                            ),
+                          ),
+                        ],
+                        CupertinoButton(
+                          key: const ValueKey('reload-push-settings'),
+                          onPressed: _ready && !_dirty ? _load : null,
+                          child: Text(_zh ? '重新加载状态' : 'Reload status'),
+                        ),
+                      ],
                     ],
                     if (_busy) ...[
                       const SizedBox(height: 12),
@@ -481,11 +585,9 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
                       const SizedBox(height: 12),
                       Semantics(liveRegion: true, child: Text(_status!)),
                     ],
-                    if (_settings == null && !_busy)
-                      CupertinoButton(
-                        key: const ValueKey('retry-push-settings'),
-                        onPressed: _load,
-                        child: Text(_zh ? '重试读取' : 'Retry loading'),
+                    if (_invalid)
+                      Text(
+                        _zh ? '资料库已更换，请重新打开普通推送设置。' : 'The library changed. Reopen ordinary push settings.',
                       ),
                   ],
                 ),

@@ -3,9 +3,12 @@ import 'test_lifecycle.dart';
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pebble/compose_page.dart';
+import 'package:pebble/compose_navigation.dart';
+import 'dart:io';
 import 'package:pebble/mail_actions.dart';
 import 'package:pebble/rust_api.dart';
 
@@ -32,6 +35,8 @@ class _ComposeActions extends ProfileMailActions {
   ComposeRequest? sent;
   @override
   bool get authorized => enabled;
+
+  @override Future<bool> authorize({String? expectedDirectory, bool restoreOnly=false,bool autoStartSync=false}) async=>enabled;
 
   void revoke() {
     enabled = false;
@@ -96,6 +101,7 @@ ComposeDraft _draftFor(
   subject: request.subject,
   bodyText: request.bodyText,
   bodyHtml: request.bodyHtml,
+  quote: request.quote,
   inReplyTo: request.inReplyTo,
   attachments:
       attachments ??
@@ -157,6 +163,23 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(find.widgetWithText(CupertinoDialogAction, 'Send'));
     await tester.pump();
+  }
+
+  for(final outcome in DeliveryStatus.values){
+    testWidgets('Mac production compose returns only for confirmed ${outcome.name}', (tester) async{
+      final actions=_ComposeActions()..nextSend=Future.value(outcome);
+      await tester.pumpWidget(CupertinoApp(home:Builder(builder:(context)=>CupertinoPageScaffold(
+        child:CupertinoButton(child:const Text('Mailbox fixture'),onPressed:()=>openComposePage(context:context,
+          directory:'/fixture/work',account:account,actions:actions,initial:readyDraft))))));
+      await tester.tap(find.text('Mailbox fixture')); await tester.pumpAndSettle();
+      await confirmSend(tester);
+      expect(find.byType(ComposePage),findsOneWidget);
+      await tester.pump(const Duration(seconds:5));await tester.pumpAndSettle();
+      expect(actions.sends,1);
+      expect(find.byType(ComposePage),outcome==DeliveryStatus.sent?findsNothing:findsOneWidget);
+      if(outcome==DeliveryStatus.sent)expect(find.text('Mailbox fixture'),findsOneWidget);
+      await tester.pumpWidget(const SizedBox());actions.dispose();
+    },skip:!Platform.isMacOS);
   }
 
   testWidgets('holds one frozen request for the full five-second undo window', (
@@ -450,6 +473,64 @@ void main() {
     },
   );
 
+  testWidgets('reply editor and autosave keep the preview and include toggle independent', (tester) async {
+    final phone = defaultTargetPlatform == TargetPlatform.iOS;
+    final actions = _ComposeActions()..signature = 'Fixture signature';
+    final quote = ComposeQuote.fromOriginal(
+      fromName: 'Original author',
+      fromAddress: 'source@example.invalid',
+      bodyText: 'Original plain',
+      bodyHtml: '<p>Original <strong>formatted</strong></p><table><tr><td>cell</td></tr></table>',
+    )!;
+    tester.view.physicalSize = phone ? const Size(375, 680) : const Size(950, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await show(tester, actions, initial: ComposeDraft(
+      to: const ['source@example.invalid'], cc: const [], bcc: const [],
+      subject: 'Re: fixture', bodyText: '', quote: quote,
+      inReplyTo: '<fixture@example.invalid>', attachments: const [],
+    ));
+    expect(body(tester).controller!.text, '\n\n--\nFixture signature');
+    final previewButton = find.byKey(const ValueKey('compose-preview-quote'));
+    final includeSwitch = find.byKey(const ValueKey('compose-include-quote'));
+    final preview = find.byKey(const ValueKey('compose-quote-preview'));
+    expect(preview, findsNothing);
+    await tester.ensureVisible(previewButton);
+    await tester.pumpAndSettle();
+    await tester.tap(previewButton);
+    await tester.pumpAndSettle();
+    expect(preview, findsOneWidget);
+    expect(body(tester).controller!.text, isNot(contains('Original')));
+    expect(actions.saves, isEmpty);
+    await tester.ensureVisible(includeSwitch);
+    await tester.pumpAndSettle();
+    await tester.tap(includeSwitch);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(preview, findsNothing);
+    expect(actions.saved!.quote, isNull);
+    expect(actions.saved!.bodyText, contains('Fixture signature'));
+    await tester.tap(includeSwitch);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(actions.saved!.quote, quote);
+    expect(actions.saved!.bodyHtml, isNull);
+
+    await enter(tester, 'compose-body', 'New body <literal>\n— Signature');
+    await tester.ensureVisible(find.widgetWithText(CupertinoButton, 'Send'));
+    await tester.pumpAndSettle();
+    await confirmSend(tester);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(actions.sent!.quote, quote);
+    expect(actions.sent!.bodyText, 'New body <literal>\n— Signature');
+    expect(actions.sent!.inReplyTo, '<fixture@example.invalid>');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    actions.dispose();
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.macOS}));
+
   testWidgets('untouched signature does not create an automatic draft', (
     tester,
   ) async {
@@ -510,7 +591,7 @@ void main() {
       expect(
         tester
             .widget<CupertinoButton>(
-              find.widgetWithText(CupertinoButton, 'Remove'),
+              find.descendant(of: find.byKey(const ValueKey('compose-attachment-old-file')), matching: find.byType(CupertinoButton)),
             )
             .onPressed,
         isNull,
@@ -769,6 +850,48 @@ void main() {
       },
     );
   }
+
+  testWidgets('recipient chips expand to the same field and remove just the chosen address', (tester) async {
+    final actions = _ComposeActions();
+    await show(tester, actions, initial: const ComposeDraft(to:['a@example.invalid','b@example.invalid'],cc:[],bcc:[],subject:'Draft',bodyText:'Text',attachments:[]));
+    final copy = find.byKey(const ValueKey('compose-copy-fields'));
+    expect(find.byKey(const ValueKey('compose-cc')),findsNothing);
+    await tester.tap(copy);await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('compose-cc')),findsOneWidget);
+    expect(find.byKey(const ValueKey('compose-bcc')),findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('compose-to-remove-0')));
+    await tester.pumpAndSettle();
+    expect(find.text('a@example.invalid'),findsNothing);
+    expect(find.text('b@example.invalid'),findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('compose-to-chip-0')));
+    await tester.pumpAndSettle();
+    final editable=tester.widget<CupertinoTextField>(find.byKey(const ValueKey('compose-to')));
+    expect(editable.controller!.text,'b@example.invalid');
+    expect(editable.focusNode!.hasFocus,isTrue);
+    await tester.pumpWidget(const SizedBox());
+    actions.dispose();
+  });
+  testWidgets('compact phone with larger text and simulated keyboard can reach message and commands', (tester) async {
+    final actions=_ComposeActions();
+    tester.view.physicalSize=const Size(330,590);
+    tester.view.devicePixelRatio=1;
+    tester.platformDispatcher.textScaleFactorTestValue=1.65;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await show(tester,actions);
+    expect(tester.takeException(),isNull);
+    await tester.tap(find.byKey(const ValueKey('compose-copy-fields')));
+    await tester.pumpAndSettle();expect(tester.takeException(),isNull);
+    tester.view.viewInsets=const FakeViewPadding(bottom:223);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();expect(tester.takeException(),isNull);
+    final body=find.byKey(const ValueKey('compose-body'));
+    await tester.ensureVisible(body);await tester.pumpAndSettle();expect(tester.takeException(),isNull);
+    final actionsBar=find.byKey(const ValueKey('compose-command-bar'));
+    await tester.ensureVisible(actionsBar);await tester.pumpAndSettle();expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox());actions.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('failed saves preserve literal input and selected sender scope', (
     tester,

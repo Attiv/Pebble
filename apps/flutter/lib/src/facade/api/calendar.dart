@@ -2,6 +2,7 @@
 // generated API, implemented over lib/src/core. DTO shapes are carried
 // over unchanged so the UI layer compiles and behaves identically.
 import 'dart:async';
+import '../ios_profile_read.dart';
 
 import '../platform_types.dart';
 import 'dart:convert';
@@ -19,7 +20,7 @@ Future<MeetingInvitation?> getCachedMeetingInvitationFromProfile({
   required String accountId,
   String? folderId,
   required String messageId,
-}) async {
+}) => runProfileRead(profileDir, () async {
   final cached = _cachedInvitation(profileDir, accountId, folderId, messageId);
   if (cached == null) return null;
   final (attachmentId, file) = cached;
@@ -30,14 +31,14 @@ Future<MeetingInvitation?> getCachedMeetingInvitationFromProfile({
   } catch (_) {
     throw 'The local calendar invitation could not be read';
   }
-}
+});
 
 Future<AttachmentExport> readCachedCalendarInvitationFromProfile({
   required String profileDir,
   required String accountId,
   String? folderId,
   required String messageId,
-}) async {
+}) => runProfileRead(profileDir, () async {
   final cached = _cachedInvitation(profileDir, accountId, folderId, messageId);
   if (cached == null) {
     throw 'No local calendar invitation is available';
@@ -48,7 +49,7 @@ Future<AttachmentExport> readCachedCalendarInvitationFromProfile({
     throw 'The invitation is unreadable or cancelled';
   }
   return AttachmentExport(filename: 'invitation.ics', bytes: file.bytes);
-}
+});
 
 /// Only Linux/Windows use a Rust opener; Apple/Android hand original bytes to their native file APIs.
 Future<void> openCalendarInvitationOnDesktop({required List<int> bytes}) async {

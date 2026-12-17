@@ -123,6 +123,7 @@ class WindowStateController {
   }
 
   final Future<String> Function() profileDirectory;
+  VoidCallback? onOpenSettings;
   final bool supported;
   final Duration settle;
   final MethodChannel _channel;
@@ -151,6 +152,10 @@ class WindowStateController {
       '${await profileDirectory()}${Platform.pathSeparator}window-state.json';
 
   Future<Object?> _nativeCall(MethodCall call) async {
+    if (call.method == 'openSettings') {
+      onOpenSettings?.call();
+      return null;
+    }
     if (call.method != 'windowGeometryChanged') return null;
     final geometry = WindowGeometry.fromMap(call.arguments);
     if (geometry == null) return null;

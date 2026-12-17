@@ -162,7 +162,7 @@ String saveDraftLocally(
     ccList: draft.cc,
     bccList: draft.bcc,
     bodyText: draft.bodyText,
-    bodyHtmlRaw: draft.bodyHtml ?? '',
+    bodyHtmlRaw: draft.localBodyHtml ?? draft.bodyHtml ?? '',
     hasAttachments: attachmentRecords.isNotEmpty,
     isRead: true,
     isStarred: false,

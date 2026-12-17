@@ -10,6 +10,8 @@ class AccountSummary {
     required this.provider,
     this.accountLabel,
     this.color,
+    this.needsReconnectAfterRestore = false,
+    this.needsFirstSyncAfterRestore = false,
   });
 
   final String id;
@@ -18,6 +20,8 @@ class AccountSummary {
   final String provider;
   final String? accountLabel;
   final String? color;
+  final bool needsReconnectAfterRestore;
+  final bool needsFirstSyncAfterRestore;
 }
 
 class FolderSummary {
@@ -270,6 +274,7 @@ class OutgoingMessage {
 /// [id] carries the remote draft id when one is known.
 class DraftMessage {
   DraftMessage({
+    this.localBodyHtml,
     this.from,
     this.id,
     this.to = const [],
@@ -290,6 +295,8 @@ class DraftMessage {
   String subject;
   String bodyText;
   String? bodyHtml;
+  // Editor partition metadata, persisted only in the local draft row.
+  final String? localBodyHtml;
   String? inReplyTo;
   List<String> attachmentPaths;
 
@@ -302,6 +309,7 @@ class DraftMessage {
     subject: subject,
     bodyText: bodyText,
     bodyHtml: bodyHtml,
+    localBodyHtml: localBodyHtml,
     inReplyTo: inReplyTo,
     attachmentPaths: List.of(attachmentPaths),
   );

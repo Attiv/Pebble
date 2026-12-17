@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_selector/file_selector.dart' show XTypeGroup;
 
+import 'pebble_secondary.dart';
+import 'deep_settings_layout.dart';
 import 'background_image_preferences.dart';
 import 'document_files.dart';
 import 'pebble_form.dart';
@@ -212,7 +214,7 @@ class _BackgroundImageSettingsPageState
     final selected = await showCupertinoModalPopup<BackgroundImageFit>(
       context: context,
       builder: (context) => CupertinoActionSheet(
-        title: Text(_zh ? '图片显示方式' : 'Image fit'),
+        title: PebbleEditorHeading(_zh ? '图片显示方式' : 'Image fit',icon:CupertinoIcons.photo),
         actions: [
           for (final fit in BackgroundImageFit.values)
             CupertinoActionSheetAction(
@@ -289,7 +291,8 @@ class _BackgroundImageSettingsPageState
     final ink = PebbleColors.text.resolveFrom(context);
     final secondary = PebbleColors.textSecondary.resolveFrom(context);
     final tertiary = PebbleColors.textTertiary.resolveFrom(context);
-    return CupertinoPageScaffold(
+    return PebbleWorkspacePage(
+      area: PebbleArea.device,
       child: CustomScrollView(
         slivers: [
           CupertinoSliverNavigationBar(
@@ -306,6 +309,7 @@ class _BackgroundImageSettingsPageState
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+              ToolTitle(_zh?'阅读背景':'Reading background', _zh?'预览当前图片，再微调透明度与显示方式。':'Preview your image, then adjust its opacity and framing.',icon:CupertinoIcons.photo),
                         PebbleFormGroup(
                           title: _zh ? '背景图片' : 'Background image',
                           footnote: _zh
@@ -322,8 +326,8 @@ class _BackgroundImageSettingsPageState
                                       PebbleRadius.control,
                                     ),
                                     child: SizedBox(
-                                      width: 72,
-                                      height: 48,
+                                      width: 108,
+                                      height: 72,
                                       child: image == null
                                           ? DecoratedBox(
                                               decoration: BoxDecoration(

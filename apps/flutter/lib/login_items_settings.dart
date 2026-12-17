@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'pebble_tokens.dart';
 
 import 'login_items.dart';
 
@@ -204,9 +205,12 @@ class _LoginItemsSettingsState extends State<LoginItemsSettings>
     if (!widget.settings.supported) return const SizedBox.shrink();
     final chinese = Localizations.localeOf(context).languageCode == 'zh';
     return Padding(
-      padding: const EdgeInsets.only(bottom: 24),
+      padding: const EdgeInsets.only(bottom: PebbleSpace.groupGap),
       child: CupertinoListSection.insetGrouped(
-        header: Text(chinese ? '当前应用' : 'This application'),
+        margin: EdgeInsets.zero,
+                  backgroundColor: CupertinoColors.transparent,
+                  decoration:BoxDecoration(color:PebbleColors.card.resolveFrom(context),borderRadius:BorderRadius.circular(PebbleRadius.xxl)),
+        header: Text(chinese ? '登录项' : 'Login items', style:TextStyle(fontSize:15, fontWeight:FontWeight.w600,color:PebbleColors.text.resolveFrom(context))),
         footer: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'pebble_tokens.dart';
+import 'pebble_touch.dart';
 
 class MessageFlagActions extends StatelessWidget {
   const MessageFlagActions({
@@ -58,6 +59,7 @@ class MessageFlagActions extends StatelessWidget {
     }) => Expanded(
       child: CupertinoButton(
         key: ValueKey(key),
+        minimumSize: Size(0,PebbleTouch.target),
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
         onPressed: busy || deleteBusy || moveBusy || boardBusy || disabled
             ? null
@@ -66,12 +68,12 @@ class MessageFlagActions extends StatelessWidget {
             ? Semantics(
                 label: text,
                 button: true,
-                child: Icon(icon, size: 22, color: iconColor ?? ink),
+                child: Icon(icon, size: PebbleTouch.enabled ? 21 : 18, color: iconColor ?? ink),
               )
             : Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(icon, size: 22, color: iconColor ?? ink),
+                  Icon(icon, size: PebbleTouch.enabled ? 21 : 18, color: iconColor ?? ink),
                   const SizedBox(height: 4),
                   Text(
                     text,
@@ -87,7 +89,7 @@ class MessageFlagActions extends StatelessWidget {
     );
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: PebbleColors.sidebar.resolveFrom(context),
+        color: PebbleColors.main.resolveFrom(context),
         border: Border(
           top: BorderSide(
             color: PebbleColors.border.resolveFrom(context),

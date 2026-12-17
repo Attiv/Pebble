@@ -1,6 +1,8 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
+import 'pebble_secondary.dart';
+import 'pebble_touch.dart';
 import 'pebble_form.dart';
 import 'rust_api.dart';
 
@@ -106,23 +108,22 @@ class _AccountPasswordEditorState extends State<AccountPasswordEditor> {
           padding: EdgeInsets.only(bottom: keyboard),
           child: SafeArea(
             child: Center(
-              heightFactor: 1,
+              heightFactor: PebbleTouch.enabled ? 1 : null,
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   maxWidth: 600,
                   maxHeight:
                       (MediaQuery.sizeOf(context).height - keyboard) * .85,
                 ),
-                child: CupertinoPopupSurface(
+                child: PebbleEditorSurface(settings: true,
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(20),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        PebbleFormTitle(
-                          zh ? '更换邮件密码' : 'Replace mail password',
-                        ),
+                        PebbleEditorHeading(
+                          zh ? '更换邮件密码' : 'Replace mail password', section:zh?'账户安全':'Account security', icon: CupertinoIcons.lock),
                         const SizedBox(height: 4),
                         if (!_current)
                           PebbleFormNote(
@@ -223,9 +224,9 @@ class _AccountPasswordEditorState extends State<AccountPasswordEditor> {
                               ),
                             ),
                           const SizedBox(height: 20),
-                          CupertinoButton.filled(
+                          pebblePrimaryButton(
+                            context,
                             key: const ValueKey('save-account-password'),
-                            foregroundColor: const Color(0xff1e1e1e),
                             onPressed: _saving ? null : _save,
                             child: Text(
                               _saving

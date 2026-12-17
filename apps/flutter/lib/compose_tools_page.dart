@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'pebble_tokens.dart';
 import 'package:file_selector/file_selector.dart';
 
+import 'pebble_secondary.dart';
 import 'compose_body_editor.dart';
 import 'document_files.dart';
 import 'legacy_compose_preferences.dart';
@@ -405,7 +407,8 @@ class _ComposeToolsPageState extends State<ComposeToolsPage> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_close());
       },
-      child: CupertinoPageScaffold(
+      child: PebbleWorkspacePage(
+      area: PebbleArea.writing,
         navigationBar: CupertinoNavigationBar(
           automaticallyImplyLeading: false,
           leading: CupertinoButton(
@@ -423,6 +426,7 @@ class _ComposeToolsPageState extends State<ComposeToolsPage> {
               child: ListView(
                 padding: const EdgeInsets.only(bottom: 24),
                 children: [
+              const PebbleRouteIntro('把常用文案整理为模板与签名。', 'Keep reusable text and signatures together.', inset: true),
                   label(widget.account.email),
                   if (_invalid)
                     label(
@@ -540,6 +544,8 @@ class _ComposeToolsPageState extends State<ComposeToolsPage> {
                     child: Text(_zh ? '保存为模板' : 'Save as template'),
                   ),
                   CupertinoListSection.insetGrouped(
+                  backgroundColor: CupertinoColors.transparent,
+                  decoration:BoxDecoration(color:PebbleColors.card.resolveFrom(context),borderRadius:BorderRadius.circular(PebbleRadius.card)),
                     header: Text(_zh ? '已保存模板' : 'Saved templates'),
                     children: [
                       if (_templates.isEmpty)
@@ -784,7 +790,8 @@ class _EmailTemplateEditorPageState extends State<_EmailTemplateEditorPage> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_close());
       },
-      child: CupertinoPageScaffold(
+      child: PebbleWorkspacePage(
+      area: PebbleArea.writing,
         navigationBar: CupertinoNavigationBar(
           leading: CupertinoButton(
             foregroundColor: CupertinoColors.label.resolveFrom(context),
@@ -812,6 +819,7 @@ class _EmailTemplateEditorPageState extends State<_EmailTemplateEditorPage> {
               child: ListView(
                 padding: const EdgeInsets.all(20),
                 children: [
+                 const PebbleRouteIntro('编写可重复使用的主题和正文。','Write a reusable subject and message body.'),
                   if (_invalid)
                     Text(
                       _zh

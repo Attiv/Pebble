@@ -1,9 +1,11 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+
+import 'pebble_form.dart';
 import 'package:flutter/foundation.dart';
 
+import 'pebble_secondary.dart';
 import 'mail_actions.dart';
 import 'rust_api.dart';
-import 'pebble_form.dart';
 
 class BoardReorderEditor extends StatefulWidget {
   const BoardReorderEditor({
@@ -304,7 +306,7 @@ class _BoardReorderEditorState extends State<BoardReorderEditor> {
                         MediaQuery.viewInsetsOf(context).bottom) *
                     .85,
               ),
-              child: CupertinoPopupSurface(
+              child: PebbleEditorSurface(
                 child: CustomScrollView(
                   key: const ValueKey('board-reorder-list'),
                   shrinkWrap: true,
@@ -315,9 +317,8 @@ class _BoardReorderEditorState extends State<BoardReorderEditor> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            PebbleFormTitle(
-  zh ? '重新排列此列' : 'Reorder this column',
-),
+                            PebbleEditorHeading(
+  zh ? '重新排列此列' : 'Reorder this column', icon: CupertinoIcons.square_grid_2x2),
                             const SizedBox(height: 16),
                             if (!current)
                               Text(
@@ -480,9 +481,9 @@ class _BoardReorderEditorState extends State<BoardReorderEditor> {
                                   ),
                                 ),
                               const SizedBox(height: 20),
-                              CupertinoButton.filled(
+                              pebblePrimaryButton(
+                                context,
                                 key: const ValueKey('save-board-reorder'),
-                                foregroundColor: const Color(0xff1e1e1e),
                                 onPressed: editable && _dirty ? _save : null,
                                 child: Text(
                                   _saving

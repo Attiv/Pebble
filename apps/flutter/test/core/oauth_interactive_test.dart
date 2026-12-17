@@ -8,6 +8,8 @@ import 'package:pebble/src/core/account_admin.dart';
 import 'package:pebble/src/core/credential_store.dart';
 import 'package:pebble/src/core/network_proxy.dart';
 import 'package:pebble/src/core/oauth.dart';
+import 'package:pebble/src/core/mobile_google_oauth.dart';
+import 'package:cryptography/cryptography.dart' show Sha256;
 import 'package:pebble/src/core/oauth_interactive.dart';
 import 'package:pebble/src/core/pebble_crypto.dart';
 import 'package:pebble/src/core/raw_message.dart';
@@ -141,6 +143,61 @@ void main() {
     second.cancel();
     expect(() => second.ensureActive(), throwsA(isA<OAuthException>()));
     await expectLater(second.exchange(), throwsA(isA<OAuthException>()));
+  });
+
+  test('iOS rejects absent public ID even with desktop credentials and keeps Outlook/desktop separate', () {
+    const env = 'GOOGLE_CLIENT_ID=desktop-only\nGOOGLE_CLIENT_SECRET=never-on-phone';
+    expect(() => oauthConfigForProvider('gmail', isiOS:true,iosPrefix:'',dotenvContents:env), throwsA(SignInIssue.configuration));
+    final google = oauthConfigForProvider('gmail', isiOS:true,iosPrefix:'1234-synthetic', dotenvContents:env);
+    expect(google.clientSecret,isNull);
+    expect(google.redirectUriOverride,'com.googleusercontent.apps.1234-synthetic:/oauthredirect');
+    expect(google.clientId, isNot('desktop-only'));
+    expect(oauthConfigForProvider('gmail',isiOS:false,dotenvContents:env).clientId, 'desktop-only');
+  });
+
+  test('iOS Google native route validates state, PKCE S256 and secret-free single-use exchange',() async {
+    final config = oauthConfigForProvider('gmail',isiOS:true,iosPrefix:'1234-synthetic');
+    late String challenge;
+    var calls=0;
+    final service = OAuthInteractiveService(store,creds,ios:true,configFor:(_) => config,client:MockClient((req) async {
+      calls++;
+      final form=Uri.splitQueryString(req.body);
+      expect(form['client_id'],config.clientId);
+      expect(form['redirect_uri'],config.redirectUriOverride);
+      expect(form.containsKey('client_secret'),isFalse);
+      expect(base64Url.encode((await Sha256().hash(utf8.encode(form['code_verifier']!))).bytes).replaceAll('=',''), challenge);
+      return http.Response('{"access_token":"synthetic","refresh_token":"synthetic-refresh"}',200);
+    }));
+    final attempt=await service.begin('gmail',displayName:'',proxy:const AccountProxySetting(mode:AccountProxyMode.inherit,proxy:null));
+    final q=Uri.parse(attempt.authorizationUrl).queryParameters;
+    expect(q['code_challenge_method'],'S256');challenge=q['code_challenge']!;
+    final redirect=attempt.redirectUri, state=q['state']!;
+    for(final u in ['com.vitta.pebble://oauth/callback?code=c&state=$state', '$redirect?code=c&state=wrong',
+      '${Uri.parse(redirect).scheme}://attacker.invalid/oauthredirect?code=c&state=$state',
+      '$redirect?code=c&state=$state&state=$state']) {
+      expect(()=>validateMobileCallback(u,redirect,state),throwsA(isA<OAuthException>()));
+    }
+    expect(()=>validateMobileCallback('$redirect?error=access_denied&state=$state',redirect,state),throwsA(SignInIssue.denied));
+    final reg=await attempt.exchange(callbackUrl:'$redirect?code=one&state=$state',fetchIdentity:(_,__)async=>const OAuthMailboxIdentity(subject:'gmail:sub',email:'one@example.invalid'));
+    expect(reg.credentials.oauthClientId,config.clientId);
+    expect(calls,1);
+    await expectLater(attempt.exchange(),throwsA(isA<OAuthException>()));
+  });
+
+  test('explicit reconnect preserves original ID, labels and rejects other verified mail or subject atomically',() async {
+    const identity=OAuthMailboxIdentity(subject:'gmail:original', email:'one@example.invalid');
+    VerifiedOAuthRegistration verified(OAuthMailboxIdentity who,String token)=>VerifiedOAuthRegistration(provider:'gmail',displayName:'',accountLabel:null,identity:who,credentials:StoredOAuthAuthData(accessToken:token,oauthClientId:'ios'));
+    final row=await registerVerifiedOAuthAccount(admin,store,'gmail','Local Name','Label',identity,StoredOAuthAuthData(accessToken:'old',oauthClientId:'desktop'));
+    final scoped=OAuthService(creds,iosGoogleClient:()=>'ios');
+    await expectLater(scoped.ensureAuth(row.id,()=>throw StateError('unexpected network refresh')),throwsA(SignInIssue.needsReauth));
+    final original=store.getAuthDataCiphertext(row.id);
+    for(final other in [const OAuthMailboxIdentity(subject:'gmail:original',email:'other@example.invalid'),const OAuthMailboxIdentity(subject:'gmail:different',email:'one@example.invalid')]) {
+      await expectLater(verified(other,'wrong').save(admin,store,reconnectAccountId:row.id),throwsA(SignInIssue.identity));
+      expect(store.getAuthDataCiphertext(row.id),original);
+    }
+    final saved=await verified(identity,'new').save(admin,store,reconnectAccountId:row.id);
+    expect(saved.id,row.id);expect(saved.displayName,'Local Name');expect(saved.accountLabel,'Label');expect(store.listFullAccounts(),hasLength(1));
+    expect((await scoped.ensureAuth(row.id,()=>throw StateError('no refresh needed'))).tokens.accessToken,'new');
   });
 
   test('desktop flow exchanges the code and saves the account', () async {

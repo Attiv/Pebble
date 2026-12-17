@@ -1,5 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import 'pebble_tokens.dart';
 import 'meeting_invitation_page.dart';
 import 'rust_api.dart';
 
@@ -86,13 +87,11 @@ class _MeetingInvitationCardState extends State<MeetingInvitationCard> {
         final cancelled = invitation?.cancelled == true;
         return Container(
           key: const ValueKey('inline-meeting-invitation'),
-          margin: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+          margin: const EdgeInsets.fromLTRB(16, 8, 16, 12),
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: CupertinoColors.secondarySystemBackground.resolveFrom(
-              context,
-            ),
-            borderRadius: BorderRadius.circular(12),
+            color: PebbleColors.sunken.resolveFrom(context),
+            borderRadius: BorderRadius.circular(PebbleRadius.card),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,

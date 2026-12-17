@@ -1,5 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import 'pebble_secondary.dart';
 import 'mail_actions.dart';
 import 'profile_editing_consent.dart';
 import 'rust_api.dart';
@@ -163,7 +164,7 @@ class _MessageToolsPageState extends State<MessageToolsPage> {
     setState(() => _busy = true);
     final selected = await showCupertinoModalPopup<DateTime>(
       context: context,
-      builder: (sheet) => CupertinoPopupSurface(
+      builder: (sheet) => PebbleEditorSurface(
         child: SafeArea(
           top: false,
           child: SizedBox(
@@ -279,12 +280,14 @@ class _MessageToolsPageState extends State<MessageToolsPage> {
         const [];
     return PopScope(
       canPop: !_busy,
-      child: CupertinoPageScaffold(
+      child: PebbleWorkspacePage(
+      area: PebbleArea.mail,
         navigationBar: CupertinoNavigationBar(
           middle: Text(_zh ? '整理邮件' : 'Organize message'),
         ),
         child: PebbleFormBody(
           children: [
+              const PebbleRouteIntro('为这封邮件整理标签、状态和看板位置。', 'Organize this message with labels, status and board placement.', inset: false),
             if (_invalid)
               PebbleFormStatus(
                 _zh

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import 'compose.dart';
+import 'mime_parser.dart' show decodeMailSubject;
 import 'models.dart';
 import 'raw_message.dart';
 import 'sync_common.dart';
@@ -22,8 +23,10 @@ import 'thread.dart';
 const gmailApiBase = 'https://www.googleapis.com/gmail/v1/users/me';
 
 class GmailException implements Exception {
-  GmailException(this.message);
+  GmailException(this.message, {this.statusCode, this.transport = false});
   final String message;
+  final int? statusCode;
+  final bool transport;
   @override
   String toString() => message;
 }
@@ -396,7 +399,7 @@ class GmailProvider {
     try {
       return await _client.get(Uri.parse(url), headers: _headers);
     } catch (e) {
-      throw GmailException('Gmail API request failed: $e');
+      throw GmailException('Gmail API request failed: $e', transport: true);
     }
   }
 
@@ -425,7 +428,7 @@ class GmailProvider {
   Future<http.Response> _ensureSuccess(http.Response resp, String what) async {
     if (resp.statusCode >= 200 && resp.statusCode < 300) return resp;
     throw GmailException(
-      gmailErrorMessage(what, resp.statusCode, resp.body),
+      gmailErrorMessage(what, resp.statusCode, resp.body), statusCode: resp.statusCode,
     );
   }
 
@@ -626,7 +629,7 @@ class GmailProvider {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     String? header(String name) => payload?.header(name);
 
-    final subject = header('Subject') ?? '';
+    final subject = decodeMailSubject(header('Subject') ?? '');
     final (fromName, fromAddress) = parseEmailHeader(header('From') ?? '');
     final toList = parseAddressList(header('To') ?? '');
     final ccList = parseAddressList(header('Cc') ?? '');
@@ -705,6 +708,20 @@ class GmailProvider {
       throw GmailException('Failed to move message (status ${resp.statusCode})');
     }
     return remoteId;
+  }
+
+  /// This operation removes only the UNREAD label; it never edits other labels.
+  Future<void> markMessagesRead(List<String> ids) async {
+    if (ids.isEmpty || ids.length > 1000 || ids.any((id) => id.trim().isEmpty)) {
+      throw GmailException('Invalid mark-read scope');
+    }
+    final resp = await postJson('$gmailApiBase/messages/batchModify', {
+      'ids': ids,
+      'removeLabelIds': ['UNREAD'],
+    });
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw GmailException('Mark read was not accepted (status ${resp.statusCode})');
+    }
   }
 
   Future<void> modifyLabels(

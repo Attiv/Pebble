@@ -22,7 +22,6 @@ import 'gmail_sync.dart';
 import 'imap_provider.dart';
 import 'imap_sync.dart';
 import 'ingest_rules.dart';
-import 'models.dart';
 import 'outlook_provider.dart';
 import 'outlook_sync.dart';
 import 'pop3_provider.dart';
@@ -138,21 +137,45 @@ class WorkerControl {
   int requested = 0;
   (int, int?) completed = (0, null);
 
-  final StreamController<SyncTrigger> _triggerController =
-      StreamController<SyncTrigger>();
+  SyncTrigger? _pending;
+  Completer<void>? _wake;
   final StreamController<void> _changedController =
       StreamController<void>.broadcast();
   Completer<void>? _finishedCompleter;
 
-  Stream<SyncTrigger> get triggers => _triggerController.stream;
   Stream<void> get changed => _changedController.stream;
 
+  void _wakeWorker() {
+    final wake = _wake;
+    _wake = null;
+    wake?.complete();
+  }
+
   void sendTrigger(SyncTrigger trigger) {
-    if (!_triggerController.isClosed) _triggerController.add(trigger);
+    if (stop || finished) return;
+    // A timed-out wait must never consume a later click during a poll.
+    // All triggers request the same pass, but only a manual pass can
+    // acknowledge a pending IMAP request.
+    if (_pending != SyncTrigger.manual) _pending = trigger;
+    _wakeWorker();
+  }
+
+  Future<SyncTrigger?> waitForTrigger(Duration tick) async {
+    if (_pending == null && !stop) {
+      _wake = Completer<void>();
+      final timer = Timer(tick, _wakeWorker);
+      await _wake!.future;
+      timer.cancel();
+    }
+    final pending = _pending;
+    _pending = null;
+    return pending;
   }
 
   void requestStop() {
+    if (stop) return;
     stop = true;
+    _wakeWorker();
     _changedController.add(null);
     // A reserved worker may be stopped before its stream starts.
     if (!started) {
@@ -166,7 +189,7 @@ class WorkerControl {
     _changedController.add(null);
     final completer = _finishedCompleter;
     if (completer != null && !completer.isCompleted) completer.complete();
-    if (!_triggerController.isClosed) _triggerController.close();
+    _wakeWorker();
   }
 
   void markFinished() => _finish();
@@ -288,6 +311,7 @@ class SyncPassEventHandler {
           if (_processed > 1 && _processed % 10 != 0) {
             emit(SyncProgressUpdate(ManualProcessed(_processed)));
           }
+          store.markRestoredFirstSyncComplete(accountId);
           final unread = unreadTotal();
           control.completePass(_request, unread);
           emit(SyncCompleted(unreadCount: unread, newMailCount: _notifications));
@@ -392,7 +416,7 @@ class SyncRuntimeService {
         }
         return unread;
       }
-      if (control.finished) {
+      if (control.stop || control.finished) {
         throw SyncException('Sync worker stopped before completing this request');
       }
       await control.changed.first;
@@ -462,7 +486,6 @@ class SyncRuntimeService {
       var failures = 0;
       DateTime? circuitOpenUntil;
       var phase = 'initial';
-      final triggerQueue = StreamQueue<SyncTrigger>(control.triggers);
       while (!control.stop) {
         final circuitOpen =
             circuitOpenUntil != null && DateTime.now().isBefore(circuitOpenUntil);
@@ -488,9 +511,8 @@ class SyncRuntimeService {
           final tick = remaining < const Duration(seconds: 15)
               ? remaining
               : const Duration(seconds: 15);
-          final trigger = await triggerQueue.next
-              .timeout(tick, onTimeout: () => null)
-              .catchError((_) => null);
+          final trigger = await control.waitForTrigger(tick);
+          if (control.stop) break;
           if (trigger != null) {
             phase = trigger == SyncTrigger.manual ? 'manual' : 'poll';
             break;
@@ -646,6 +668,7 @@ class SyncRuntimeService {
       failed = true;
     }
     if (failed) throw SyncException('Mailbox synchronization failed');
+    store.markRestoredFirstSyncComplete(accountId);
     if (processed > 1 && processed % 10 != 0) {
       update(ManualProcessed(processed));
     }
@@ -658,30 +681,4 @@ class SyncRuntimeService {
     update(ManualNewMail(notifications));
     return unread;
   }
-}
-
-/// A minimal stream queue over the worker trigger channel.
-class StreamQueue<T> {
-  StreamQueue(Stream<T> stream) {
-    _subscription = stream.listen((event) {
-      if (_waiter != null && !_waiter!.isCompleted) {
-        final waiter = _waiter!;
-        _waiter = null;
-        waiter.complete(event);
-      } else {
-        _buffer.add(event);
-      }
-    });
-  }
-
-  final List<T> _buffer = [];
-  Completer<T?>? _waiter;
-  late final StreamSubscription<T> _subscription;
-
-  Future<T?> get next {
-    if (_buffer.isNotEmpty) return Future.value(_buffer.removeAt(0));
-    return (_waiter ??= Completer<T?>()).future;
-  }
-
-  Future<void> cancel() => _subscription.cancel();
 }

@@ -1,10 +1,14 @@
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 
 import 'mailbox_page.dart' show AdjacentMailboxMessage, MailboxMessageRow;
+import 'mobile_search_header.dart';
+import 'pebble_touch.dart';
 import 'pebble_tokens.dart';
 import 'rust_api.dart';
 import 'mail_actions.dart';
@@ -12,6 +16,8 @@ import 'profile_accounts.dart';
 import 'profile_editing_consent.dart';
 import 'shell_commands.dart';
 import 'shortcut_bindings.dart';
+
+part 'mail_search_mac.dart';
 
 typedef SearchMessages = Future<MessagePage> Function({
   required String? accountId,
@@ -547,6 +553,205 @@ class _MailSearchPageState extends State<MailSearchPage> {
     final secondary = CupertinoColors.secondaryLabel.resolveFrom(context);
     final page = _page;
     final revision = _revision;
+    final mac = defaultTargetPlatform == TargetPlatform.macOS;
+    final scopeName =
+        _selected?.email ??
+        (widget.accountId != null
+            ? (chinese ? '请选择邮箱' : 'Choose mailbox')
+            : (chinese ? '所有邮箱' : 'All Mailboxes'));
+    final field = CupertinoSearchTextField(
+      key: const ValueKey('mail-search-query'),
+      controller: _query,
+      padding: EdgeInsetsDirectional.fromSTEB(8, PebbleTouch.enabled ? 13 : 10, 10, PebbleTouch.enabled ? 13 : 10),
+      decoration: BoxDecoration(
+        color:PebbleColors.sunken.resolveFrom(context),
+        borderRadius:BorderRadius.circular(PebbleRadius.control),
+      ),
+      focusNode: widget.queryFocusNode,
+      enabled: _canSearch && !_rebuilding,
+      placeholder: chinese ? '搜索主题、正文或发件人' : 'Subject, body, or sender',
+      onChanged: (_) => setState(_discardResults),
+      onSubmitted: (_) => _search(),
+    );
+    final scope = CupertinoButton(
+      key: const ValueKey('mail-search-scope'),
+      foregroundColor: ink,
+      sizeStyle: mac ? CupertinoButtonSize.small : CupertinoButtonSize.large,
+      color: mac ? PebbleColors.sunken.resolveFrom(context) : null,
+      borderRadius: mac ? BorderRadius.circular(PebbleRadius.md) : null,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      onPressed: widget.accounts.isEmpty ? null : () => _chooseAccount(chinese),
+      child: mac
+          ? _MacToolLabel(
+              icon: CupertinoIcons.tray,
+              disclosure: true,
+              label: scopeName,
+            )
+          : Text(
+              _selected?.email ??
+                  (widget.accountId != null
+                      ? (chinese ? '请选择邮箱' : 'Choose mailbox')
+                      : (chinese ? '所有邮箱' : 'All Mailboxes')),
+            ),
+    );
+    final submit = CupertinoButton(
+      key: const ValueKey('mail-search-submit'),
+      foregroundColor: mac ? _MacSearchStyle.primaryInk(context) : ink,
+      color: mac ? _MacSearchStyle.primaryFill(context) : null,
+      sizeStyle: mac ? CupertinoButtonSize.small : CupertinoButtonSize.large,
+      minimumSize: mac ? const Size(0, 38) : null,
+      borderRadius: mac ? BorderRadius.circular(PebbleRadius.lg) : null,
+      padding: EdgeInsets.symmetric(horizontal: mac ? 17 : 8),
+      onPressed:
+          _canSearch &&
+              !_loading &&
+              !_rebuilding &&
+              (_advanced || _query.text.trim().isNotEmpty)
+          ? _search
+          : null,
+      child: Text(chinese ? '搜索' : 'Search'),
+    );
+    final toggle = CupertinoButton(
+      key: const ValueKey('toggle-advanced-search'),
+      foregroundColor: ink,
+      color: mac
+          ? (_advanced ? PebbleColors.sidebarActive : PebbleColors.sunken)
+                .resolveFrom(context)
+          : null,
+      padding: mac
+          ? const EdgeInsets.symmetric(horizontal: 10, vertical: 5)
+          : null,
+      sizeStyle: mac ? CupertinoButtonSize.small : CupertinoButtonSize.large,
+      borderRadius: mac ? BorderRadius.circular(PebbleRadius.md) : null,
+      onPressed: _loading || _rebuilding
+          ? null
+          : () => setState(() {
+              _advanced = !_advanced;
+              _discardResults();
+            }),
+      child: mac
+          ? _MacToolLabel(
+              icon: CupertinoIcons.slider_horizontal_3,
+              label: _advanced
+                  ? (chinese ? '收起筛选' : 'Hide filters')
+                  : (chinese ? '筛选条件' : 'Filters'),
+            )
+          : Text(
+              _advanced
+                  ? (chinese ? '收起高级筛选' : 'Hide advanced filters')
+                  : (chinese ? '高级筛选' : 'Advanced filters'),
+            ),
+    );
+    Widget advancedFields() => LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final columns = mac
+            ? ((constraints.maxWidth + 12) / (195 * scale + 12))
+                  .floor()
+                  .clamp(1, 4)
+                  .toInt()
+            : (constraints.maxWidth >= 700 ? 4 : 2);
+        final cellWidth = (constraints.maxWidth - (columns - 1) * 12) / columns;
+        Widget cell(Widget child) => SizedBox(width: cellWidth, child: child);
+        Widget choice(IconData icon, String text) => mac
+            ? _MacToolLabel(icon: icon, label: text)
+            : Text(text, maxLines: 1, overflow: TextOverflow.ellipsis);
+        final optionFill = mac ? PebbleColors.card.resolveFrom(context) : null;
+        final optionInk = mac ? PebbleColors.text.resolveFrom(context) : null;
+        return Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            for (final field in <(String, TextEditingController)>[
+              (chinese ? '发件人' : 'From', _from),
+              (chinese ? '收件人' : 'To', _to),
+              (chinese ? '主题' : 'Subject', _subject),
+              (
+                chinese ? '起始日期 YYYY-MM-DD' : 'Start date YYYY-MM-DD',
+                _dateFrom,
+              ),
+              (chinese ? '截止日期 YYYY-MM-DD' : 'End date YYYY-MM-DD', _dateTo),
+            ])
+              cell(
+                CupertinoTextField(
+                  controller: field.$2,
+                  placeholder: field.$1,
+                  placeholderStyle: TextStyle(
+                    fontWeight: FontWeight.w400,
+                    color: mac
+                        ? PebbleColors.textSecondary.resolveFrom(context)
+                        : CupertinoColors.placeholderText,
+                  ),
+                  enabled: !_loading && !_rebuilding,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: PebbleColors.card.resolveFrom(context),
+                    border: Border.all(
+                      color: PebbleColors.border.resolveFrom(context),
+                    ),
+                    borderRadius: BorderRadius.circular(PebbleRadius.md),
+                  ),
+                  style: const TextStyle(fontSize: PebbleType.body),
+                  onChanged: (_) => setState(_discardResults),
+                ),
+              ),
+            cell(
+              CupertinoButton(
+                color: optionFill,
+                foregroundColor: optionInk,
+                sizeStyle: mac
+                    ? CupertinoButtonSize.small
+                    : CupertinoButtonSize.large,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                onPressed: _loading || _rebuilding
+                    ? null
+                    : () => setState(() {
+                        _attachment = _attachment == null
+                            ? true
+                            : _attachment == true
+                            ? false
+                            : null;
+                        _discardResults();
+                      }),
+                child: choice(
+                  CupertinoIcons.paperclip,
+                  _attachment == null
+                      ? (chinese ? '附件：不限' : 'Attachments: any')
+                      : _attachment!
+                      ? (chinese ? '仅有附件' : 'With attachments')
+                      : (chinese ? '仅无附件' : 'Without attachments'),
+                ),
+              ),
+            ),
+            if (widget.profileDirectory != null)
+              cell(
+                CupertinoButton(
+                  color: optionFill,
+                  foregroundColor: optionInk,
+                  sizeStyle: mac
+                      ? CupertinoButtonSize.small
+                      : CupertinoButtonSize.large,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  onPressed: _loading || _rebuilding ? null : _chooseFolder,
+                  child: choice(
+                    CupertinoIcons.folder,
+                    _folder?.name ?? (chinese ? '文件夹：不限' : 'Folder: any'),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
     return Focus(
       focusNode: _keyboardFocus,
       onKeyEvent: (_, event) => _resultKey(event),
@@ -564,236 +769,108 @@ class _MailSearchPageState extends State<MailSearchPage> {
           child: CustomScrollView(
             controller: _scroll,
             slivers: [
-              CupertinoSliverNavigationBar(
-                largeTitle: Text(chinese ? '搜索' : 'Search'),
-                backgroundColor: CupertinoTheme.of(context).barBackgroundColor,
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-                sliver: SliverToBoxAdapter(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      CupertinoSearchTextField(
-                        key: const ValueKey('mail-search-query'),
-                        controller: _query,
-                        focusNode: widget.queryFocusNode,
-                        enabled: _canSearch && !_rebuilding,
-                        placeholder: chinese
-                            ? '搜索主题、正文或发件人'
-                            : 'Subject, body, or sender',
-                        onChanged: (_) => setState(_discardResults),
-                        onSubmitted: (_) => _search(),
-                      ),
-                      OverflowBar(
-                        overflowAlignment: OverflowBarAlignment.start,
-                        children: [
+              if (mac)
+                SliverToBoxAdapter(
+                  child: _MacSearchHeader(
+                    chinese: chinese,
+                    field: field,
+                    scope: scope,
+                    submit: submit,
+                    toggle: toggle,
+                    advanced: _advanced,
+                    filters: _advanced ? advancedFields() : null,
+                    onRebuild:
+                        widget.profileDirectory != null &&
+                            widget.actions != null
+                        ? _rebuild
+                        : null,
+                    controlsBusy: _loading || _rebuilding,
+                    rebuilding: _rebuilding,
+                    indexStatus: _indexStatus,
+                    hasAccounts: widget.accounts.isNotEmpty,
+                    validScope: _canSearch,
+                    loading: _loading,
+                    failed: _failed,
+                    resultCount: page?.messages.length,
+                    hasMore: page?.hasMore ?? false,
+                  ),
+                )
+              else ...[
+                CupertinoSliverNavigationBar(
+                  largeTitle: Text(chinese ? '搜索' : 'Search'),
+                  backgroundColor: CupertinoTheme.of(context)
+                      .barBackgroundColor,
+                ),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  sliver: SliverToBoxAdapter(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (PebbleTouch.enabled)
+                          PebbleMobileSearchHeader(
+                            field: field,
+                            scope: scope,
+                            submit: submit,
+                            filters: toggle,
+                          )
+                        else ...[
+                          field,
+                          OverflowBar(
+                            overflowAlignment: OverflowBarAlignment.start,
+                            children: [scope, submit],
+                          ),
+                          toggle,
+                        ],
+                        if (_advanced) advancedFields(),
+                        if (widget.profileDirectory != null &&
+                            widget.actions != null)
                           CupertinoButton(
-                            key: const ValueKey('mail-search-scope'),
-                            foregroundColor: ink,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            onPressed: widget.accounts.isEmpty
+                            key: const ValueKey('rebuild-search-index'),
+                            onPressed: _loading || _rebuilding
                                 ? null
-                                : () => _chooseAccount(chinese),
+                                : _rebuild,
                             child: Text(
-                              _selected?.email ??
-                                  (widget.accountId != null
-                                      ? (chinese ? '请选择邮箱' : 'Choose mailbox')
-                                      : (chinese ? '所有邮箱' : 'All Mailboxes')),
+                              _rebuilding
+                                  ? (chinese
+                                        ? '正在重建本地索引…'
+                                        : 'Rebuilding local index…')
+                                  : (chinese
+                                        ? '重建本地搜索索引'
+                                        : 'Rebuild local search index'),
                             ),
                           ),
-                          CupertinoButton(
-                            key: const ValueKey('mail-search-submit'),
-                            foregroundColor: ink,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            onPressed:
-                                _canSearch &&
-                                    !_loading &&
-                                    !_rebuilding &&
-                                    (_advanced || _query.text.trim().isNotEmpty)
-                                ? _search
-                                : null,
-                            child: Text(chinese ? '搜索' : 'Search'),
+                        if (_indexStatus != null)
+                          Semantics(
+                            liveRegion: true,
+                            child: Text(_indexStatus!),
                           ),
-                        ],
-                      ),
-                      CupertinoButton(
-                        key: const ValueKey('toggle-advanced-search'),
-                        foregroundColor: ink,
-                        onPressed: _loading || _rebuilding
-                            ? null
-                            : () => setState(() {
-                                _advanced = !_advanced;
-                                _discardResults();
-                              }),
-                        child: Text(
-                          _advanced
-                              ? (chinese ? '收起高级筛选' : 'Hide advanced filters')
-                              : (chinese ? '高级筛选' : 'Advanced filters'),
-                        ),
-                      ),
-                      if (_advanced)
-                        // Legacy filter panel: a grid of 34px controls
-                        // (4 columns wide, 2 narrow) instead of a stack.
-                        LayoutBuilder(
-                          builder: (context, constraints) {
-                            final columns = constraints.maxWidth >= 700
-                                ? 4
-                                : 2;
-                            final cellWidth =
-                                (constraints.maxWidth - (columns - 1) * 12) /
-                                columns;
-                            Widget cell(Widget child) =>
-                                SizedBox(width: cellWidth, child: child);
-                            return Wrap(
-                              spacing: 12,
-                              runSpacing: 12,
-                              children: [
-                                for (final field
-                                    in <(String, TextEditingController)>[
-                                      (chinese ? '发件人' : 'From', _from),
-                                      (chinese ? '收件人' : 'To', _to),
-                                      (chinese ? '主题' : 'Subject', _subject),
-                                      (
-                                        chinese
-                                            ? '起始日期 YYYY-MM-DD'
-                                            : 'Start date YYYY-MM-DD',
-                                        _dateFrom,
-                                      ),
-                                      (
-                                        chinese
-                                            ? '截止日期 YYYY-MM-DD'
-                                            : 'End date YYYY-MM-DD',
-                                        _dateTo,
-                                      ),
-                                    ])
-                                  cell(
-                                    CupertinoTextField(
-                                      controller: field.$2,
-                                      placeholder: field.$1,
-                                      enabled: !_loading && !_rebuilding,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 7,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: PebbleColors.card.resolveFrom(
-                                          context,
-                                        ),
-                                        border: Border.all(
-                                          color: PebbleColors.border
-                                              .resolveFrom(context),
-                                        ),
-                                        borderRadius: BorderRadius.circular(
-                                          PebbleRadius.md,
-                                        ),
-                                      ),
-                                      style: const TextStyle(
-                                        fontSize: PebbleType.body,
-                                      ),
-                                      onChanged: (_) =>
-                                          setState(_discardResults),
-                                    ),
-                                  ),
-                                cell(
-                                  CupertinoButton(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 7,
-                                    ),
-                                    onPressed: _loading || _rebuilding
-                                        ? null
-                                        : () => setState(() {
-                                            _attachment = _attachment == null
-                                                ? true
-                                                : _attachment == true
-                                                ? false
-                                                : null;
-                                            _discardResults();
-                                          }),
-                                    child: Text(
-                                      _attachment == null
-                                          ? (chinese
-                                                ? '附件：不限'
-                                                : 'Attachments: any')
-                                          : _attachment!
-                                          ? (chinese
-                                                ? '仅有附件'
-                                                : 'With attachments')
-                                          : (chinese
-                                                ? '仅无附件'
-                                                : 'Without attachments'),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ),
-                                if (widget.profileDirectory != null)
-                                  cell(
-                                    CupertinoButton(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 7,
-                                      ),
-                                      onPressed: _loading || _rebuilding
-                                          ? null
-                                          : _chooseFolder,
-                                      child: Text(
-                                        _folder?.name ??
-                                            (chinese
-                                                ? '文件夹：不限'
-                                                : 'Folder: any'),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            );
-                          },
-                        ),
-                      if (widget.profileDirectory != null &&
-                          widget.actions != null)
-                        CupertinoButton(
-                          key: const ValueKey('rebuild-search-index'),
-                          onPressed: _loading || _rebuilding ? null : _rebuild,
+                        Semantics(
+                          liveRegion: true,
                           child: Text(
-                            _rebuilding
+                            _loading
                                 ? (chinese
-                                      ? '正在重建本地索引…'
-                                      : 'Rebuilding local index…')
-                                : (chinese
-                                      ? '重建本地搜索索引'
-                                      : 'Rebuild local search index'),
+                                      ? '正在搜索本地索引…'
+                                      : 'Searching the local index…')
+                                : _failed
+                                ? (chinese
+                                      ? '无法搜索。请检查筛选值和日期格式，或重建本地索引后重试。'
+                                      : 'Search unavailable. Check filters and date format, or rebuild the local index and retry.')
+                                : page == null
+                                ? (chinese
+                                      ? '搜索已有邮件索引。'
+                                      : 'Search the existing mail index.')
+                                : page.messages.isEmpty
+                                ? (chinese ? '没有找到邮件。' : 'No messages found.')
+                                : (chinese ? '按相关性排序' : 'Sorted by relevance'),
+                            style: TextStyle(color: secondary),
                           ),
                         ),
-                      if (_indexStatus != null)
-                        Semantics(liveRegion: true, child: Text(_indexStatus!)),
-                      Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          _loading
-                              ? (chinese
-                                    ? '正在搜索本地索引…'
-                                    : 'Searching the local index…')
-                              : _failed
-                              ? (chinese
-                                    ? '无法搜索。请检查筛选值和日期格式，或重建本地索引后重试。'
-                                    : 'Search unavailable. Check filters and date format, or rebuild the local index and retry.')
-                              : page == null
-                              ? (chinese
-                                    ? '搜索已有邮件索引。'
-                                    : 'Search the existing mail index.')
-                              : page.messages.isEmpty
-                              ? (chinese ? '没有找到邮件。' : 'No messages found.')
-                              : (chinese ? '按相关性排序' : 'Sorted by relevance'),
-                          style: TextStyle(color: secondary),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
+              ],
               SliverToBoxAdapter(child: SizedBox(key: _listStart)),
               if (page != null)
                 SliverList.builder(

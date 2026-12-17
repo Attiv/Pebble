@@ -27,6 +27,12 @@ class _MobileActions extends ProfileMailActions {
   bool get pushRegistrationSupported => false;
 }
 
+class _DelayedRecovery extends FakeWritableProfile {
+  final recovery=Completer<int>();
+  int attempts=0;
+  @override Future<int> recoverMobileForeground() {attempts++; return recovery.future;}
+}
+
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() {
@@ -71,7 +77,7 @@ void main() {
     },
   );
 
-  testWidgets('an unsaved editor retains the main writer lease', (
+  testWidgets('unsaved edits do not prevent releasing the writer lease', (
     tester,
   ) async {
     final profile = FakeWritableProfile();
@@ -80,10 +86,25 @@ void main() {
     actions.addBackgroundFlush(() async => false);
     binding.setTestLifecycleState(AppLifecycleState.paused);
     await tester.pump();
-    expect(profile.suspensions, 0);
+    expect(profile.suspensions, 1);
+    expect(actions.editingPaused, isTrue);
     expect(actions.authorized, isTrue);
     actions.dispose();
     await tester.pump();
+  });
+
+  testWidgets('pending foreground relay recovery never blocks the next background lease handoff', (tester) async {
+    final profile = _DelayedRecovery();
+    final actions = _MobileActions(profile);
+    await actions.authorize(); await tester.pump();
+    binding.setTestLifecycleState(AppLifecycleState.paused); await tester.pump();
+    binding.setTestLifecycleState(AppLifecycleState.resumed); await tester.pump();
+    expect(profile.attempts, 1);
+    binding.setTestLifecycleState(AppLifecycleState.paused); await tester.pump();
+    expect(profile.suspensions, 2);
+    expect(profile.recovery.isCompleted, isFalse);
+    profile.recovery.complete(0); await tester.pump();
+    actions.dispose(); await tester.pump();
   });
 
   testWidgets(

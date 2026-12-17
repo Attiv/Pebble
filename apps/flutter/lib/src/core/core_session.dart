@@ -27,6 +27,7 @@ import 'credential_changes.dart';
 import 'credential_store.dart';
 import 'intelligence.dart';
 import 'maintenance.dart';
+import 'mobile_google_oauth.dart';
 import 'oauth.dart';
 import 'oauth_interactive.dart';
 import 'organizing.dart';
@@ -116,11 +117,11 @@ CoreSession assembleCoreSession({
   required PebbleCrypto crypto,
 }) {
   final creds = CredentialStore(store, crypto);
-  final oauth = OAuthService(creds);
+  final oauth = OAuthService(creds, iosGoogleClient: Platform.isIOS ? () => iosGoogleClientId() : null);
   final xoauth2 = XOAuth2Service(creds);
   OAuthConfig configFor(String provider) => oauthConfigForProvider(
         provider,
-        dotenvContents: loadOAuthDotenv(extraDirectories: [profileDir]),
+        dotenvContents: Platform.isIOS && provider == 'gmail' ? null : loadOAuthDotenv(extraDirectories: [profileDir]),
       );
   final connector = PebbleMailConnector(
     creds: creds,
@@ -143,6 +144,7 @@ CoreSession assembleCoreSession({
   );
   final intelligence = IntelligenceService(store, creds, crypto);
   final backup = BackupCoreService(
+    iosGoogleClient: Platform.isIOS ? () => iosGoogleClientId() : null,
     store: store,
     creds: creds,
     crypto: crypto,
@@ -194,7 +196,7 @@ CoreSession assembleCoreSession({
   final batch = BatchService(mailSession);
   final userData = UserDataService(creds);
   final profileSettings = ProfileSettingsService(store, creds);
-  final oauthInteractive = OAuthInteractiveService(store, creds);
+  final oauthInteractive = OAuthInteractiveService(store, creds, configFor: configFor);
   final credentialChanges = CredentialChangeDetector(
     store,
     creds,

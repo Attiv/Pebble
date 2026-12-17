@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'account_colors.dart';
+import 'ios_gmail_receive.dart';
+import 'sync_mode_preferences.dart';
 import 'background_maintenance.dart';
 import 'board_page.dart';
 import 'background_image_preferences.dart';
@@ -22,6 +25,7 @@ import 'mail_search_page.dart';
 import 'message_detail_page.dart';
 import 'message_contact_sheet.dart';
 import 'pebble_empty_state.dart';
+import 'pebble_touch.dart';
 import 'pebble_tokens.dart';
 import 'pebble_toast.dart';
 import 'profile_accounts.dart';
@@ -149,7 +153,7 @@ class PebbleApp extends StatelessWidget {
       return CupertinoApp(
         title: 'Pebble',
         debugShowCheckedModeBanner: false,
-        locale: locale,
+        locale: uiThemePreferences?.language.locale ?? locale,
         localizationsDelegates: GlobalCupertinoLocalizations.delegates,
         supportedLocales: [Locale('en'), Locale('zh')],
         theme: CupertinoThemeData(
@@ -157,9 +161,12 @@ class PebbleApp extends StatelessWidget {
           scaffoldBackgroundColor: background == null
               ? PebbleColors.main
               : const Color(0x00000000),
-          barBackgroundColor: PebbleColors.sidebar,
+          barBackgroundColor: PebbleColors.main,
           textTheme: CupertinoTextThemeData(
-            textStyle: TextStyle(color: PebbleColors.text),
+            textStyle: TextStyle(color: PebbleColors.text, fontSize: PebbleTouch.enabled ? 16 : 14),
+            navTitleTextStyle: TextStyle(inherit:false, color:PebbleColors.text,fontWeight:FontWeight.w600,fontSize:PebbleTouch.enabled?17:16),
+            navLargeTitleTextStyle: TextStyle(inherit:false, color:PebbleColors.text,fontWeight:FontWeight.w700,fontSize:PebbleTouch.enabled?29:24,letterSpacing:-.5),
+            tabLabelTextStyle: TextStyle(color:PebbleColors.textSecondary,fontSize:11,fontWeight:FontWeight.w500),
           ),
         ),
         builder: (context, child) {
@@ -341,6 +348,8 @@ class _PebbleShellState extends State<PebbleShell> with WidgetsBindingObserver {
   late Future<List<AccountSummary>> _accounts;
   late final _contacts = ContactsController(widget.loadContacts);
   final _tabs = CupertinoTabController();
+  int _beforeSettings = 0;
+  final _settingsNav = GlobalKey<NavigatorState>();
   final _searchFocus = FocusNode(debugLabel: 'Mail search');
   final _searchSeed = ValueNotifier<String?>(null);
   String? _selectedAccountId;
@@ -350,7 +359,8 @@ class _PebbleShellState extends State<PebbleShell> with WidgetsBindingObserver {
   var _accountRequest = 0;
   var _accountSelection = 0;
   String? _accountDirectory;
-  bool _syncing = false;
+  final _manualSyncs = <(String, String)>{};
+  bool get _syncing => _manualSyncs.contains((_accountDirectory, _selectedAccountId));
   bool _composing = false;
   bool? _syncSucceeded;
   MailboxSyncEvent? _syncProgress;
@@ -367,6 +377,8 @@ class _PebbleShellState extends State<PebbleShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _accounts = _loadAccounts();
     _tabs.addListener(_tabChanged);
+    if (Platform.isMacOS) _windowState.onOpenSettings = _openSettingsFromMenu;
+    FocusManager.instance.addLateKeyEventHandler(_backKey);
     _actions.addListener(_mailChanged);
     widget.mailtoIntake?.addListener(_mailtoChanged);
     widget.mailtoIntake?.start();
@@ -376,6 +388,51 @@ class _PebbleShellState extends State<PebbleShell> with WidgetsBindingObserver {
     }
     unawaited(_loadSidebarPreference());
     unawaited(_restoreAuthorizedSession());
+    unawaited(_foregroundGmail());
+  }
+
+  final _gmailReconnect = <(String,String)>{};
+  bool _gmailPassRunning = false;
+  bool _gmailRepeat = false;
+  int _gmailEpoch = 0;
+  bool get _canReceiveNow => mounted && (WidgetsBinding.instance.lifecycleState == null ||
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
+
+  Future<void> _foregroundGmail() async {
+    if (!Platform.isIOS || !_canReceiveNow || widget.loadSyncAccounts == null) return;
+    if (_gmailPassRunning) { _gmailRepeat = true; return; }
+    final epoch = _gmailEpoch;
+    bool active() => _canReceiveNow && _gmailEpoch == epoch;
+    _gmailPassRunning = true;
+    var refreshed = false;
+    try {
+      final records = await _accounts;
+      final dir = _accountDirectory;
+      if (dir == null || !active() || await SyncModePreferences().load(dir) == RealtimeMode.manual) return;
+      for (final account in records) {
+        if (account.provider != 'gmail' || account.needsReconnectAfterRestore || !active() || dir != _accountDirectory) continue;
+        try {
+          if (!await iosGmailReceive.enabled(dir, account.id) || !active()) continue;
+          if (_actions.authorized) {
+            await _actions.receiveInOpenEditor(dir,account.id);
+          } else {
+            await iosGmailReceive.receive(dir,account.id,active:()=>active() && _accountDirectory==dir);
+          }
+          if (active()) {
+            refreshed = true;
+            setState(() { _gmailReconnect.remove((dir,account.id)); _mailRevision++; });
+          }
+        } on GmailReceiveFailure catch (e) {
+          if(active() && e.reason=='reconnect') setState(()=>_gmailReconnect.add((dir,account.id)));
+        } catch (_) { /* No dialog or permission change on network or sign-in failure. */ }
+      }
+    } catch (_) { /* The optional cache refresh cannot block opening Mail. */ }
+    finally {
+      _gmailPassRunning = false;
+      if (refreshed && active()) unawaited(_actions.refreshBadge(readOnlyDirectory: _accountDirectory));
+      final repeat=_gmailRepeat; _gmailRepeat=false;
+      if (repeat && epoch != _gmailEpoch && _canReceiveNow) unawaited(_foregroundGmail());
+    }
   }
 
   Future<void> _restoreAuthorizedSession() async {
@@ -448,7 +505,48 @@ class _PebbleShellState extends State<PebbleShell> with WidgetsBindingObserver {
     }
   }
 
-  void _tabChanged() => setState(() {});
+  void _tabChanged() {
+    if (_tabs.index != 4) _beforeSettings = _tabs.index;
+    setState(() {});
+  }
+
+  void _openSettingsFromMenu() {
+    if (desktopShortcutContextAllowed(context, allowTextInput: true)) {
+      unawaited(_runShellCommand(ShellCommand.settings));
+    }
+  }
+
+  // Run after editors, shortcut capture, readers and dialogs have had first
+  // refusal. A guarded route must receive maybePop, never a forced pop.
+  KeyEventResult _backKey(KeyEvent event) {
+    if (!mounted ||
+        !desktopCommandsSupported ||
+        event is! KeyDownEvent ||
+        !const SingleActivator(LogicalKeyboardKey.escape)
+            .accepts(event, HardwareKeyboard.instance) ||
+        !_canReceiveNow ||
+        !desktopEditorAllowsShortcut(allowTextInput: true)) {
+      return KeyEventResult.ignored;
+    }
+    final focus = FocusManager.instance.primaryFocus?.context;
+    final route = focus == null ? null : ModalRoute.of(focus);
+    if (route != null &&
+        (route is PageRoute || route is CupertinoModalPopupRoute) &&
+        route.isCurrent && !route.isFirst) {
+      unawaited(route.navigator!.maybePop());
+      return KeyEventResult.handled;
+    }
+    if (_tabs.index == 4 && _shellActive && !_paletteOpen) {
+      final nav = _settingsNav.currentState;
+      if (nav != null && nav.canPop()) {
+        unawaited(nav.maybePop());
+      } else {
+        _tabs.index = _beforeSettings;
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
 
   void _mailtoChanged() {
     if (mounted) setState(() {});
@@ -472,7 +570,14 @@ class _PebbleShellState extends State<PebbleShell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _pushOpenChanged();
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused || state == AppLifecycleState.detached) _gmailEpoch++;
+    if (state == AppLifecycleState.resumed) {
+      _pushOpenChanged();
+      if (_actions.supportsRememberedEditing && !_actions.authorized) {
+        unawaited(_restoreAuthorizedSession());
+      }
+      unawaited(_foregroundGmail());
+    }
   }
 
   void _pushOpenChanged() {
@@ -1131,6 +1236,10 @@ class _PebbleShellState extends State<PebbleShell> with WidgetsBindingObserver {
     _contacts.dispose();
     _searchFocus.dispose();
     _searchSeed.dispose();
+    FocusManager.instance.removeLateKeyEventHandler(_backKey);
+    if (Platform.isMacOS && _windowState.onOpenSettings == _openSettingsFromMenu) {
+      _windowState.onOpenSettings = null;
+    }
     _tabs.dispose();
     super.dispose();
   }
@@ -1142,14 +1251,42 @@ class _PebbleShellState extends State<PebbleShell> with WidgetsBindingObserver {
         selection == _accountSelection &&
         _selectedAccountId == accountId &&
         _accountDirectory == directory;
-    if (_syncing || !isCurrent()) return;
+    final key = (directory, accountId);
+    if (!isCurrent() || _manualSyncs.contains(key)) return;
     final actions = _actions;
     setState(() {
-      _syncing = true;
+      _manualSyncs.add(key);
       _syncSucceeded = null;
       _syncProgress = null;
     });
     try {
+      final account=(await _accounts).where((a)=>a.id==accountId).firstOrNull;
+      if (!mounted || !isCurrent()) return;
+      if (Platform.isIOS && account?.provider=='gmail' && account?.needsReconnectAfterRestore!=true) {
+        final enrolled=await iosGmailReceive.enabled(directory,accountId);
+        if (!mounted || !isCurrent()) return;
+        String ticket='';
+        if (!enrolled) {
+          final zh=Localizations.localeOf(context).languageCode=='zh';
+          final mode=await showCupertinoDialog<String>(context:context,builder:(c)=>CupertinoAlertDialog(
+            title:Text(zh?'怎样收取这个 Gmail 的邮件？':'How should this Gmail receive mail?'),
+            content:Text(zh?'自动收取只会在打开或返回 Pebble 时下载此账户的邮件，不授权发信、删除或编辑。可在“账户名称与标签”里关闭。':'Automatically receive mail when you open or return to Pebble. This does not allow sending, deleting, or editing. Turn it off in Account names.'),
+            actions:[
+              CupertinoDialogAction(onPressed:()=>Navigator.pop(c),child:Text(zh?'取消':'Cancel')),
+              CupertinoDialogAction(onPressed:()=>Navigator.pop(c,'once'),child:Text(zh?'仅本次':'Just once')),
+              CupertinoDialogAction(isDefaultAction:true,onPressed:()=>Navigator.pop(c,'always'),child:Text(zh?'允许自动收取':'Allow automatic receive')),
+            ]));
+          if (mode==null || !isCurrent()) return;
+          ticket=await iosGmailReceive.choose(directory,accountId,mode);
+        }
+        try {
+          if (!mounted || !isCurrent()) return;
+          if (actions.authorized) { await actions.receiveInOpenEditor(directory,accountId); }
+          else { await iosGmailReceive.receive(directory,accountId,ticket:ticket,active:()=>mounted && _canReceiveNow && _accountDirectory==directory); }
+          if (isCurrent()) setState(() { _syncSucceeded=true; _gmailReconnect.remove((directory,accountId)); _mailRevision++; });
+        } finally { await iosGmailReceive.finish(directory,accountId,ticket); }
+        return;
+      }
       if (!actions.authorized) {
         final zh = Localizations.localeOf(context).languageCode == 'zh';
         final confirmed = await showCupertinoDialog<bool>(
@@ -1177,7 +1314,7 @@ class _PebbleShellState extends State<PebbleShell> with WidgetsBindingObserver {
           return;
         }
       }
-      if (!isCurrent()) return;
+      if (!mounted || !isCurrent()) return;
       await actions.syncAccount(
         profileDirectory: directory,
         accountId: accountId,
@@ -1186,10 +1323,12 @@ class _PebbleShellState extends State<PebbleShell> with WidgetsBindingObserver {
         },
       );
       if (isCurrent()) setState(() => _syncSucceeded = true);
+    } on GmailReceiveFailure catch(e) {
+      if(isCurrent()) setState(() { _syncSucceeded=false; if(e.reason=='reconnect') _gmailReconnect.add((directory,accountId)); });
     } catch (_) {
       if (isCurrent()) setState(() => _syncSucceeded = false);
     } finally {
-      if (mounted) setState(() => _syncing = false);
+      if (mounted) setState(() => _manualSyncs.remove(key));
     }
   }
 
@@ -1304,6 +1443,7 @@ class _PebbleShellState extends State<PebbleShell> with WidgetsBindingObserver {
           onSync: accountId == null || directory == null
               ? null
               : () => _syncAccount(accountId, directory),
+          gmailReconnect: directory!=null && accountId!=null && _gmailReconnect.contains((directory,accountId)),
           syncing: _syncing,
           syncSucceeded: _syncSucceeded,
           syncProgress: _syncProgress,
@@ -1383,6 +1523,7 @@ class _PebbleShellState extends State<PebbleShell> with WidgetsBindingObserver {
                 ? _WideShell(
                     locale: Localizations.localeOf(context),
                     selectedIndex: _tabs.index,
+                    retainSettings: _settingsNav.currentState?.canPop() ?? false,
                     onSelect: (index) => _tabs.index = index,
                     sidebarCollapsed: _sidebarCollapsed,
                     onToggleSidebar: _toggleSidebar,
@@ -1433,6 +1574,7 @@ class _PebbleShellState extends State<PebbleShell> with WidgetsBindingObserver {
                     search: search,
                     contacts: contacts,
                     settings: MailEditingSettings(
+                      navigatorKey: _settingsNav,
                       onCommands: desktopCommandsSupported
                           ? () => unawaited(
                               _runShellCommand(ShellCommand.palette),
@@ -1453,6 +1595,7 @@ class _PebbleShellState extends State<PebbleShell> with WidgetsBindingObserver {
                     search: search,
                     contacts: contacts,
                     settings: MailEditingSettings(
+                      navigatorKey: _settingsNav,
                       onCommands: desktopCommandsSupported
                           ? () => unawaited(
                               _runShellCommand(ShellCommand.palette),
@@ -1611,11 +1754,16 @@ class _CompactShell extends StatelessWidget {
       child: CupertinoTabScaffold(
         controller: controller,
         tabBar: CupertinoTabBar(
+          height: PebbleTouch.enabled ? 56 : 50,
+          backgroundColor: PebbleColors.main.resolveFrom(context),
+          inactiveColor: PebbleColors.textSecondary.resolveFrom(context),
+          activeColor: PebbleTouch.ink(PebbleColors.accent.resolveFrom(context), PebbleColors.main.resolveFrom(context)),
+          iconSize: 22,
           items: [
             for (final destination in _destinations)
               BottomNavigationBarItem(
                 icon: Icon(destination.icon),
-                activeIcon: Icon(destination.selectedIcon),
+                activeIcon: PebbleTouch.enabled ? PebbleActiveTabIcon(destination.selectedIcon) : Icon(destination.selectedIcon),
                 label: destination.title(Localizations.localeOf(context)),
               ),
           ],
@@ -1632,6 +1780,7 @@ class _WideShell extends StatelessWidget {
   const _WideShell({
     required this.locale,
     required this.selectedIndex,
+    required this.retainSettings,
     required this.onSelect,
     required this.inbox,
     required this.board,
@@ -1660,6 +1809,7 @@ class _WideShell extends StatelessWidget {
 
   final Locale locale;
   final int selectedIndex;
+  final bool retainSettings;
   final ValueChanged<int> onSelect;
   final Widget inbox;
   final Widget board;
@@ -1833,7 +1983,17 @@ class _WideShell extends StatelessWidget {
                         color: PebbleColors.border.resolveFrom(context),
                       ),
                       Expanded(
-                        child: _ViewEnter(
+                        child: Stack(fit: StackFit.expand, children: [
+                          if (selectedIndex == 4 || retainSettings)
+                            Offstage(
+                              key: const ValueKey('settings-workspace'),
+                              offstage: selectedIndex != 4,
+                              child: ExcludeFocus(
+                                excluding: selectedIndex != 4,
+                                child: TickerMode(enabled: selectedIndex == 4, child: settings),
+                              ),
+                            ),
+                          if (selectedIndex != 4) _ViewEnter(
                           key: ValueKey(selectedIndex),
                           child: switch (selectedIndex) {
                             0 => LayoutBuilder(
@@ -1872,10 +2032,10 @@ class _WideShell extends StatelessWidget {
                             ),
                             1 => board,
                             2 => search,
-                            3 => contacts,
-                            _ => settings,
+                            _ => contacts,
                           },
                         ),
+                        ]),
                       ),
                     ],
                   ),
@@ -1947,9 +2107,9 @@ class _TitleBar extends StatelessWidget {
               label: zh ? '写信' : 'Compose',
               child: CupertinoButton(
                 padding: EdgeInsets.zero,
-                minimumSize: const Size(30, 30),
+                minimumSize: const Size(34, 32),
                 borderRadius: BorderRadius.circular(PebbleRadius.control),
-                color: PebbleColors.accent.resolveFrom(context),
+                color: PebbleTouch.ink(PebbleColors.accent.resolveFrom(context),CupertinoColors.white),
                 onPressed: onCompose,
                 child: const Icon(
                   CupertinoIcons.square_pencil,
@@ -2053,12 +2213,12 @@ class _SidebarItem extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
       child: CupertinoButton(
         alignment: AlignmentDirectional.centerStart,
-        minimumSize: const Size(0, 32),
+        minimumSize: Size(0, PebbleTouch.enabled ? PebbleTouch.target : 36),
         padding: const EdgeInsets.symmetric(
           horizontal: PebbleSpace.sidebarRowPaddingH,
           vertical: PebbleSpace.sidebarRowPaddingV,
         ),
-        borderRadius: BorderRadius.circular(PebbleRadius.sm),
+        borderRadius: BorderRadius.circular(PebbleRadius.control),
         color: selected
             ? PebbleColors.sidebarActive.resolveFrom(context)
             : null,
@@ -2078,14 +2238,14 @@ class _SidebarItem extends StatelessWidget {
             ),
             if (!collapsed) ...[
               const SizedBox(width: 10),
-              Text(
+              Expanded(child:Text(
                 destination.title(locale),
                 style: TextStyle(
                   color: foreground,
                   fontSize: PebbleType.body,
                   fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
                 ),
-              ),
+              )),
             ],
           ],
         ),
@@ -2277,7 +2437,7 @@ class _SidebarMailSectionState extends State<_SidebarMailSection> {
               selected:
                   widget.view == MailboxView.folders &&
                   effectiveFolderId == folder.id,
-              trailing: (_counts?.folders[folder.id] ?? 0) > 0
+              trailing: !(Platform.isMacOS && folder.role == 'sent') && (_counts?.folders[folder.id] ?? 0) > 0
                   ? '${_counts!.folders[folder.id]}'
                   : null,
               onPressed: () => widget.onSelectFolder(folder.id),
@@ -2342,12 +2502,12 @@ class _SidebarRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 1),
       child: CupertinoButton(
         alignment: AlignmentDirectional.centerStart,
-        minimumSize: const Size(0, 32),
+        minimumSize: Size(0, PebbleTouch.enabled ? PebbleTouch.target : 36),
         padding: const EdgeInsets.symmetric(
           horizontal: PebbleSpace.sidebarRowPaddingH,
           vertical: PebbleSpace.sidebarRowPaddingV,
         ),
-        borderRadius: BorderRadius.circular(PebbleRadius.sm),
+        borderRadius: BorderRadius.circular(PebbleRadius.control),
         color: selected
             ? PebbleColors.sidebarActive.resolveFrom(context)
             : null,
@@ -2420,8 +2580,8 @@ class _AccountRow extends StatelessWidget {
           horizontal: PebbleSpace.sidebarRowPaddingH,
           vertical: PebbleSpace.sidebarRowPaddingV,
         ),
-        borderRadius: BorderRadius.circular(PebbleRadius.sm),
-        color: selected ? PebbleColors.accent.withValues(alpha: 0.22) : null,
+        borderRadius: BorderRadius.circular(PebbleRadius.control),
+        color: selected ? PebbleColors.sidebarActive.resolveFrom(context) : null,
         onPressed: onPressed,
         child: Row(
           children: [

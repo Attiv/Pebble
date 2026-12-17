@@ -697,6 +697,10 @@ class MailSession {
     }
     if (store.getAccountRecord(op.accountId) == null) return;
     final payload = _opPayload(op, 'Queued flag payload is invalid');
+    final expected = payload['expected_remote_id'];
+    if (expected != null && expected != message.remoteId) {
+      throw MailValidationError('Queued message identity changed');
+    }
     final isRead = payload['is_read'] as bool?;
     final isStarred = payload['is_starred'] as bool?;
     if (isRead == null && isStarred == null) {
@@ -729,7 +733,10 @@ class MailSession {
       isRead: isRead,
       isStarred: isStarred,
     );
-    resolveMessageWriteScope(store, scope);
+    final (stillCurrent, _, _) = resolveMessageWriteScope(store, scope);
+    if (expected != null && expected != stillCurrent.remoteId) {
+      throw MailValidationError('Queued message identity changed');
+    }
     store.updateMessageFlags(message.id, isRead: isRead, isStarred: isStarred);
   }
 

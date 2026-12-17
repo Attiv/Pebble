@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import 'pebble_secondary.dart';
 import 'mail_actions.dart';
 import 'pebble_form.dart';
 import 'pebble_tokens.dart';
@@ -152,12 +153,14 @@ class _RecipientPickerState extends State<RecipientPicker> {
     final secondary = PebbleColors.textSecondary.resolveFrom(context);
     final tertiary = PebbleColors.textTertiary.resolveFrom(context);
     final busy = _loading || _hiding;
-    return CupertinoPageScaffold(
+    return PebbleWorkspacePage(
+      area: PebbleArea.contacts,
       navigationBar: CupertinoNavigationBar(
         middle: Text(_zh ? '选择收件人' : 'Choose recipient'),
       ),
       child: PebbleFormBody(
         children: [
+              const PebbleRouteIntro('查找并选择收件地址。', 'Find and select a recipient address.', inset: false),
           CupertinoSearchTextField(
             key: const ValueKey('recipient-query'),
             controller: _query,

@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'pebble_secondary.dart';
 import 'package:flutter/foundation.dart';
 
 import 'rust_api.dart';
@@ -71,7 +72,7 @@ class _MessageMoveSheetState extends State<MessageMoveSheet> {
                 : const <FolderSummary>[];
             final loading = snapshot.connectionState != ConnectionState.done;
             return CupertinoActionSheet(
-              title: Text(chinese ? '移动邮件' : 'Move message'),
+              title: PebbleEditorHeading(chinese ? '移动邮件' : 'Move message', icon: CupertinoIcons.folder),
               message: !current
                   ? Text(
                       chinese

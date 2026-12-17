@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'pebble_tokens.dart';
+
 import 'package:flutter_quill/flutter_quill.dart' as quill;
 import 'package:flutter_quill_delta_from_html/flutter_quill_delta_from_html.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
@@ -130,12 +131,17 @@ class ComposeBodyEditor extends StatefulWidget {
     required this.fieldKey,
     required this.label,
     this.minLines = 10,
+    this.ink,
+    this.muted,
+    this.touch = false,
   });
   final ComposeBodyController controller;
   final bool enabled;
   final String fieldKey;
   final String label;
   final int minLines;
+  final Color? ink, muted;
+  final bool touch;
 
   @override
   State<ComposeBodyEditor> createState() => _ComposeBodyEditorState();
@@ -324,10 +330,13 @@ class _ComposeBodyEditorState extends State<ComposeBodyEditor> {
           padding: icon == null
               ? const EdgeInsets.symmetric(horizontal: 12)
               : EdgeInsets.zero,
-          minimumSize: icon == null ? const Size(44, 44) : const Size(28, 28),
+          minimumSize: widget.touch ? const Size(48, 48) : const Size(32, 32),
+          color: active ? PebbleColors.sidebarActive.resolveFrom(context) : null,
+          borderRadius: BorderRadius.circular(PebbleRadius.control),
+          foregroundColor: widget.muted,
           onPressed: widget.enabled ? action : null,
           child: icon == null
-              ? Text(label)
+              ? Text(label, style: const TextStyle(fontSize: 13))
               : Icon(
                   icon,
                   size: 15,
@@ -339,9 +348,20 @@ class _ComposeBodyEditorState extends State<ComposeBodyEditor> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(widget.label),
           Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
+              Padding(
+                padding: const EdgeInsets.only(right: 5, top: 5, bottom: 5),
+                child: Text(
+                  widget.label,
+                  style: TextStyle(
+                    color: widget.muted,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
               button(
                 'format',
                 body.hasImportedHtml
@@ -436,11 +456,18 @@ class _ComposeBodyEditorState extends State<ComposeBodyEditor> {
               keyboardType: TextInputType.multiline,
               minLines: widget.minLines,
               maxLines: null,
-              style: const TextStyle(fontSize: 14, height: 1.7),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 22,
-                vertical: 18,
+              style: TextStyle(
+                fontSize: widget.touch ? 17 : 16,
+                height: 1.56,
+                color: widget.ink,
               ),
+              decoration: const BoxDecoration(),
+              placeholder: zh ? '开始写邮件…' : 'Write your message…',
+              placeholderStyle: TextStyle(
+                color: widget.muted,
+                fontSize: widget.touch ? 16 : 15,
+              ),
+              padding: const EdgeInsets.symmetric(vertical: 10),
             )
           else
             Localizations(
@@ -456,10 +483,7 @@ class _ComposeBodyEditorState extends State<ComposeBodyEditor> {
                   config: quill.QuillEditorConfig(
                     scrollable: false,
                     minHeight: widget.minLines * 24,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 22,
-                      vertical: 18,
-                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
                     textSelectionControls: cupertinoTextSelectionControls,
                     contextMenuBuilder: (context, state) =>
                         CupertinoAdaptiveTextSelectionToolbar.buttonItems(
@@ -469,7 +493,11 @@ class _ComposeBodyEditorState extends State<ComposeBodyEditor> {
                     onLaunchUrl: (_) {},
                     customStyles: quill.DefaultStyles(
                       paragraph: quill.DefaultTextBlockStyle(
-                        textStyle.copyWith(fontSize: 14, height: 1.7),
+                        textStyle.copyWith(
+                          fontSize: widget.touch ? 16 : 15,
+                          height: 1.65,
+                          color: widget.ink,
+                        ),
                         const quill.HorizontalSpacing(0, 0),
                         const quill.VerticalSpacing(0, 0),
                         const quill.VerticalSpacing(0, 0),

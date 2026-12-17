@@ -1,7 +1,11 @@
 // Dart-core facade: same surface as the former flutter_rust_bridge
 // generated API, implemented over lib/src/core. DTO shapes are carried
 // over unchanged so the UI layer compiles and behaves identically.
+import '../../core/compose_quote.dart';
 import '../platform_types.dart';
+
+export '../../core/compose_quote.dart' show ComposeQuote;
+
 class ComposeDraft {
   final String? draftId;
   final List<String> to;
@@ -10,6 +14,7 @@ class ComposeDraft {
   final String subject;
   final String bodyText;
   final String? bodyHtml;
+  final ComposeQuote? quote;
   final String? inReplyTo;
   final List<ComposeFile> attachments;
 
@@ -21,6 +26,7 @@ class ComposeDraft {
     required this.subject,
     required this.bodyText,
     this.bodyHtml,
+    this.quote,
     this.inReplyTo,
     required this.attachments,
   });
@@ -34,6 +40,7 @@ class ComposeDraft {
       subject.hashCode ^
       bodyText.hashCode ^
       bodyHtml.hashCode ^
+      quote.hashCode ^
       inReplyTo.hashCode ^
       attachments.hashCode;
 
@@ -49,6 +56,7 @@ class ComposeDraft {
           subject == other.subject &&
           bodyText == other.bodyText &&
           bodyHtml == other.bodyHtml &&
+          quote == other.quote &&
           inReplyTo == other.inReplyTo &&
           attachments == other.attachments;
 }
@@ -85,6 +93,7 @@ class ComposeRequest {
   final String subject;
   final String bodyText;
   final String? bodyHtml;
+  final ComposeQuote? quote;
   final String? inReplyTo;
   final List<String> attachmentIds;
 
@@ -96,6 +105,7 @@ class ComposeRequest {
     required this.subject,
     required this.bodyText,
     this.bodyHtml,
+    this.quote,
     this.inReplyTo,
     required this.attachmentIds,
   });
@@ -109,6 +119,7 @@ class ComposeRequest {
       subject.hashCode ^
       bodyText.hashCode ^
       bodyHtml.hashCode ^
+      quote.hashCode ^
       inReplyTo.hashCode ^
       attachmentIds.hashCode;
 
@@ -124,6 +135,7 @@ class ComposeRequest {
           subject == other.subject &&
           bodyText == other.bodyText &&
           bodyHtml == other.bodyHtml &&
+          quote == other.quote &&
           inReplyTo == other.inReplyTo &&
           attachmentIds == other.attachmentIds;
 }

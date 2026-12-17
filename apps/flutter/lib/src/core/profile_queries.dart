@@ -17,6 +17,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'models.dart';
 import 'store.dart';
+import 'ios_read_guard.dart';
 import 'store_write.dart' show LabelRecord;
 
 class MessageSummaryRow {
@@ -84,9 +85,13 @@ class ProfileQueries {
     // Reuse the P1 read store's validation (existence + schema version).
     PebbleStore.openReadOnly(dbPath).close();
     final db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
+    try {
+    final permit = IosSqliteReadPermit.current;
+    permit?.install(db);
     db.execute('PRAGMA foreign_keys=ON');
-    db.execute('PRAGMA busy_timeout=5000');
+    db.execute('PRAGMA busy_timeout=${permit == null ? 5000 : 100}');
     return ProfileQueries._(db);
+    } catch (_) {db.dispose(); rethrow;}
   }
 
   void close() => _db.dispose();
@@ -119,9 +124,9 @@ class ProfileQueries {
     if (folderIds.isEmpty) return const [];
     final placeholders = List.filled(folderIds.length, '?').join(',');
     final rows = _db.select(
-      'SELECT DISTINCT $_summaryColumns FROM messages m '
-      'JOIN message_folders mf ON mf.message_id = m.id '
-      'WHERE mf.folder_id IN ($placeholders) AND m.is_deleted = 0 '
+      'SELECT $_summaryColumns FROM messages m '
+      'WHERE m.is_deleted = 0 AND EXISTS (SELECT 1 FROM message_folders mf '
+      'WHERE mf.message_id = m.id AND mf.folder_id IN ($placeholders)) '
       'ORDER BY m.date DESC, m.id DESC LIMIT ? OFFSET ?',
       [...folderIds, limit, offset],
     );

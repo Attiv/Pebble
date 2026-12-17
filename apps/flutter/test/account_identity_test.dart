@@ -73,6 +73,8 @@ void main() {
       find.byKey(const ValueKey('account-label')),
       'Unsaved',
     );
+    // Let the field finish revealing its caret before scrolling to verification.
+    await tester.pumpAndSettle();
     await tester.ensureVisible(
       find.byKey(const ValueKey('verify-oauth-identity')),
     );

@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import 'profile_accounts.dart';
 import 'src/core/core_session.dart';
+import 'src/facade/writable_profile.dart' show resolveProfileDekHex;
 
 /// Native unattended-maintenance bridge. The foreground engine uses it
 /// only to schedule or cancel native work; the background engine created
@@ -51,7 +52,10 @@ Future<Map<String, Object?>> runForegroundMaintenancePass({
     if (directory.isEmpty) {
       failed = true;
     } else {
-      final dekHex = Platform.environment['PEBBLE_MOBILE_DEK_HEX'];
+      // iOS foreground and BGTask share this engine and its native grant.
+      final dekHex = Platform.isIOS
+          ? await resolveProfileDekHex()
+          : Platform.environment['PEBBLE_MOBILE_DEK_HEX'];
       if (dekHex == null || dekHex.isEmpty) {
         failed = true;
       } else {

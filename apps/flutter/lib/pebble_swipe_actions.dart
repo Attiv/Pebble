@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import 'pebble_tokens.dart';
 
@@ -140,15 +141,36 @@ class _PebbleSwipeActionsState extends State<PebbleSwipeActions>
       onHorizontalDragEnd: _onDragEnd,
       child: Stack(
         children: [
-          Positioned.fill(
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [for (final action in widget.actions) _actionButton(action)],
+          // The foreground may be transparent or lightly tinted for unread
+          // mail. Paint only the portion physically uncovered by the gesture.
+          if (_extent > 0)
+            Positioned(
+              right: 0,
+              top: 0,
+              bottom: 0,
+              width: _extent,
+              child: ClipRect(
+                child: OverflowBox(
+                  alignment: Alignment.centerRight,
+                  minWidth: _maxExtent,
+                  maxWidth: _maxExtent,
+                  child: Row(
+                    children: [for (final action in widget.actions) _actionButton(action)],
+                  ),
+                ),
+              ),
             ),
-          ),
           Transform.translate(
             offset: Offset(-_extent, 0),
-            child: widget.child,
+            child: Semantics(
+              // VoiceOver and TalkBack users do not need to perform the
+              // horizontal gesture to discover the same actions.
+              customSemanticsActions: _extent > 0 ? null : {
+                for (final action in widget.actions)
+                  CustomSemanticsAction(label: action.label): action.onPressed,
+              },
+              child: widget.child,
+            ),
           ),
         ],
       ),

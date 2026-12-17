@@ -130,14 +130,14 @@ abstract final class PebbleColors {
   static const sunkenND = Color(0xFF18181A);
   static const sunkenWL = Color(0xFFFBF5EE);
   static const sunkenWD = Color(0xFF1C1714);
-  static const unreadTintNL = Color(0x0E007AFF);
+  static const unreadTintNL = Color(0x08007AFF);
   static const unreadTintND = Color(0x1A0A84FF);
-  static const unreadTintWL = Color(0x0FC85F38);
+  static const unreadTintWL = Color(0x09C85F38);
   static const unreadTintWD = Color(0x1AE8835F);
-  static const textTertiaryNL = Color(0xFF9A9AA0);
-  static const textTertiaryND = Color(0xFF7C7C82);
-  static const textTertiaryWL = Color(0xFFA69586);
-  static const textTertiaryWD = Color(0xFF8B7C70);
+  static const textTertiaryNL = Color(0xFF6C6C73);
+  static const textTertiaryND = Color(0xFFAEAEB6);
+  static const textTertiaryWL = Color(0xFF776957);
+  static const textTertiaryWD = Color(0xFFB6A594);
 
   static CupertinoDynamicColor get sunken =>
       CupertinoDynamicColor.withBrightness(
@@ -167,16 +167,16 @@ abstract final class PebbleColors {
 
 enum PebblePalette { native, warm }
 
-/// 字号 —— 旧 UI 紧凑桌面密度（px）
+/// Compact typography for supporting controls; content uses PebbleDensity.
 abstract final class PebbleType {
-  static const double caption = 11; // 分区标签、徽标、时间戳
-  static const double badge = 9.5; // 头像角标
-  static const double snippet = 12.5; // 摘要、次级行
-  static const double subject = 13; // 列表主题行
-  static const double body = 13; // 列表主行、常规正文
-  static const double bodyLarge = 13.5; // 详情发件人
-  static const double title = 14; // 工具栏、列头
-  static const double titleLarge = 15; // 对话框标题、写信标题
+  static const double caption = 12; // 分区标签、徽标、时间戳
+  static const double badge = 11; // 头像角标
+  static const double snippet = 13; // 摘要、次级行
+  static const double subject = 13.5; // 列表主题行
+  static const double body = 14; // 列表主行、常规正文
+  static const double bodyLarge = 15; // 详情发件人
+  static const double title = 15; // 工具栏、列头
+  static const double titleLarge = 17; // 对话框标题、写信标题
   static const double mailBody = 14; // 邮件正文默认值（各阅读主题另有覆盖 13.5–16.5）
   static const FontWeight regular = FontWeight.w400;
   static const FontWeight medium = FontWeight.w500;
@@ -207,6 +207,8 @@ abstract final class PebbleSpace {
 
   /// 触控目标下限（2026-12-08）：任何可点元素在手机上不小于 44×44。
   static const double touchTarget = 44;
+  static const double groupGap = 20;
+  static const double gutter = 16;
 }
 
 /// 密度分档（2026-12-08 重设计）。

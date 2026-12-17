@@ -1,6 +1,8 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
+import 'pebble_secondary.dart';
+import 'pebble_touch.dart';
 import 'mail_actions.dart';
 import 'pebble_form.dart';
 import 'rust_api.dart';
@@ -221,7 +223,7 @@ class _AccountXoauth2EditorState extends State<AccountXoauth2Editor> {
             ),
             child: SafeArea(
               child: Center(
-                heightFactor: 1,
+                heightFactor: PebbleTouch.enabled ? 1 : null,
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
                     maxWidth: 600,
@@ -230,14 +232,14 @@ class _AccountXoauth2EditorState extends State<AccountXoauth2Editor> {
                             MediaQuery.viewInsetsOf(context).bottom) *
                         .85,
                   ),
-                  child: CupertinoPopupSurface(
+                  child: PebbleEditorSurface(settings: true,
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.all(20),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const PebbleFormTitle('IMAP XOAUTH2'),
+                          PebbleEditorHeading('IMAP XOAUTH2', section:zh?'令牌授权':'Token authorization', icon: CupertinoIcons.lock_shield),
                           const SizedBox(height: 16),
                           PebbleFormNote(widget.account.email),
                           const SizedBox(height: 16),
@@ -326,9 +328,9 @@ class _AccountXoauth2EditorState extends State<AccountXoauth2Editor> {
                                 ),
                               ),
                             const SizedBox(height: 20),
-                            CupertinoButton.filled(
+                            pebblePrimaryButton(
+                              context,
                               key: const ValueKey('save-xoauth2'),
-                              foregroundColor: const Color(0xff1e1e1e),
                               onPressed: _saving || !_dirty ? null : _save,
                               child: Text(
                                 _saving

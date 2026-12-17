@@ -1,7 +1,11 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
+import 'pebble_secondary.dart';
+import 'pebble_touch.dart';
 import 'mail_actions.dart';
+import 'manual_account_page.dart';
+import 'src/core/account_settings.dart' show RestoredSmtpLoginMissing, SmtpOAuthManaged;
 import 'pebble_form.dart';
 import 'rust_api.dart';
 
@@ -54,17 +58,20 @@ class _AccountSmtpEditorState extends State<AccountSmtpEditor> {
   var _security = DraftConnectionSecurity.tls;
   var _loading = false;
   var _loadError = false;
+  RestoredSmtpLoginMissing? _missingLogin;
+  var _oauthManaged = false;
+  var _reconnecting = false;
   var _saving = false;
   var _checking = false;
   var _saveError = false;
   var _invalid = false;
   var _confirming = false;
   bool? _checked;
-  bool get _working => _loading || _saving || _checking || _confirming;
+  bool get _working => _loading || _saving || _checking || _confirming || _reconnecting;
   bool get _dirty =>
       _initial != null &&
       (_host.text != _initial!.host ||
-          _port.text != _initial!.port.toString() ||
+          _port.text != (_initial!.port == 0 ? '' : _initial!.port.toString()) ||
           _username.text != _initial!.username ||
           _security != _initial!.security ||
           _password.text.isNotEmpty ||
@@ -113,6 +120,8 @@ class _AccountSmtpEditorState extends State<AccountSmtpEditor> {
     setState(() {
       _loading = true;
       _loadError = false;
+      _missingLogin = null;
+      _oauthManaged = false;
     });
     try {
       final settings = await widget.actions.getManualSmtpSettings(
@@ -126,14 +135,36 @@ class _AccountSmtpEditorState extends State<AccountSmtpEditor> {
       }
       _initial = settings;
       _host.text = settings.host;
-      _port.text = settings.port.toString();
+      _port.text = settings.port == 0 ? '' : settings.port.toString();
       _username.text = settings.username;
       _security = settings.security;
+    } on RestoredSmtpLoginMissing catch (issue) {
+      if (mounted && _current) setState(() => _missingLogin = issue);
+    } on SmtpOAuthManaged {
+      if (mounted && _current) setState(() => _oauthManaged = true);
     } catch (_) {
       if (mounted && _current) setState(() => _loadError = true);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _reconnect() async {
+    if (!_current || _working || _missingLogin?.canReconnect != true) return;
+    setState(() => _reconnecting = true);
+    bool? saved;
+    try {
+      saved = await Navigator.of(context).push<bool>(CupertinoPageRoute(
+        builder: (_) => ManualAccountPage(
+          profileDirectory: widget.directory, actions: widget.actions,
+          current: widget.current, isCurrent: () => mounted && _current,
+          reconnectAccount: widget.account,
+        ),
+      ));
+    } finally {
+      if (mounted) setState(() => _reconnecting = false);
+    }
+    if (saved == true && mounted && _current) await _load();
   }
 
   void _resetFeedback() {
@@ -302,23 +333,22 @@ class _AccountSmtpEditorState extends State<AccountSmtpEditor> {
           padding: EdgeInsets.only(bottom: keyboard),
           child: SafeArea(
             child: Center(
-              heightFactor: 1,
+              heightFactor: PebbleTouch.enabled ? 1 : null,
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   maxWidth: 600,
                   maxHeight:
                       (MediaQuery.sizeOf(context).height - keyboard) * .85,
                 ),
-                child: CupertinoPopupSurface(
+                child: PebbleEditorSurface(settings: true,
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(20),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        PebbleFormTitle(
-  zh ? '发信设置（SMTP）' : 'SMTP settings',
-),
+                        PebbleEditorHeading(
+  zh ? '发信设置（SMTP）' : 'SMTP settings', section:zh?'发信连接':'Outgoing connection', icon: CupertinoIcons.paperplane),
                         const SizedBox(height: 16),
                         Text(
                           widget.account.email,
@@ -331,11 +361,27 @@ class _AccountSmtpEditorState extends State<AccountSmtpEditor> {
                           )
                         else if (_loading)
                           Text(zh ? '正在读取发信设置…' : 'Loading SMTP settings…')
+                        else if (_missingLogin != null) ...[
+                          PebbleStateNote(title:zh?'需要重新连接':'Reconnect required',message:zh ? '这份备份只恢复了此邮箱的账户信息，没有可用的登录配置。此时还没有连接 SMTP 服务器，也不是 TLS 检查失败。'
+                              : 'This backup restored the mailbox details without a usable sign-in. No SMTP connection or TLS check has been attempted.'),
+                          if (_missingLogin!.canReconnect)
+                            pebblePrimaryButton(
+                              context,
+                              key: const ValueKey('reconnect-restored-smtp'),
+                              onPressed: _working ? null : _reconnect,
+                              child: Text(zh ? '重新连接此邮箱' : 'Reconnect this mailbox'),
+                            )
+                          else
+                            Text(zh ? '此账户已有本机记录或存在多个匹配账户。请使用原设备导出的含凭据备份；不要删除现有邮箱。'
+                                : 'Local data or more than one matching account prevents automatic linking. Use a credential-inclusive backup from the original device; do not delete the mailbox.'),
+                        ] else if (_oauthManaged)
+                          Text(zh ? '此邮箱使用 OAuth 登录，不支持在密码式 SMTP 页面修改。请使用账户的 OAuth 设置。'
+                              : 'This mailbox uses OAuth. Manage it in the account’s OAuth settings instead of changing a saved SMTP password.')
                         else if (_loadError) ...[
                           Semantics(
                             liveRegion: true,
                             child: Text(
-                              zh ? '无法读取发信设置。请检查账户和 TLS 设置后重试。' : 'Could not load SMTP settings. Check the account and TLS settings, then retry.',
+                              zh ? '现有 SMTP 配置无法安全读取或不受支持。未连接服务器，也未更改设置。' : 'The existing SMTP configuration could not be read securely or is unsupported. No server connection or change was made.',
                             ),
                           ),
                           CupertinoButton(
@@ -345,9 +391,13 @@ class _AccountSmtpEditorState extends State<AccountSmtpEditor> {
                             child: Text(zh ? '重试' : 'Retry'),
                           ),
                         ] else if (_initial != null) ...[
+                          if (_initial!.port == 0)
+                            Text(zh ? '收信账户已有配置，但未保存 SMTP 设置。请按邮箱提供商给出的资料填写以下字段；收信设置不会更改。'
+                                : 'Incoming settings exist, but SMTP has not been configured. Enter your provider’s outgoing settings below. Incoming settings will stay unchanged.'),
                           Text(
                             zh ? '更改用于之后的发信连接。每次保存都需要重新输入 SMTP 密码。' : 'Changes apply to future outgoing connections. Re-enter the SMTP password each time you save.',
                           ),
+                          PebbleSectionCaption(zh?'服务器与安全':'Server and security'),
                           _field(
                             'account-smtp-host',
                             zh ? '发信服务器' : 'SMTP server',
@@ -400,6 +450,7 @@ class _AccountSmtpEditorState extends State<AccountSmtpEditor> {
                                 ),
                               ),
                             ),
+                          PebbleSectionCaption(zh?'账户登录':'Account sign-in'),
                           _field(
                             'account-smtp-username',
                             zh ? 'SMTP 登录名' : 'SMTP username',
@@ -457,9 +508,9 @@ class _AccountSmtpEditorState extends State<AccountSmtpEditor> {
                                   : (zh ? '检测发信连接' : 'Check SMTP connection'),
                             ),
                           ),
-                          CupertinoButton.filled(
+                          pebblePrimaryButton(
+                            context,
                             key: const ValueKey('save-account-smtp'),
-                            foregroundColor: const Color(0xff1e1e1e),
                             onPressed: _working || !_dirty
                                 ? null
                                 : () => _submit(check: false),

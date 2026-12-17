@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import 'pebble_secondary.dart';
+import 'deep_settings_layout.dart';
 import 'mail_actions.dart';
 import 'pebble_form.dart';
 import 'rust_api.dart';
@@ -246,7 +248,7 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 600),
             child: CupertinoActionSheet(
-              title: Text(title),
+              title: PebbleEditorHeading(title,icon:CupertinoIcons.line_horizontal_3_decrease),
               actions: [
                 for (final value in values)
                   CupertinoActionSheetAction(
@@ -298,7 +300,7 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 680),
             child: CupertinoActionSheet(
-              title: Text(_zh ? '目标文件夹' : 'Destination folder'),
+              title: PebbleEditorHeading(_zh ? '目标文件夹' : 'Destination folder',icon:CupertinoIcons.line_horizontal_3_decrease),
               actions: [
                 for (final choice in choices)
                   CupertinoActionSheetAction(
@@ -417,7 +419,8 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
     onPopInvokedWithResult: (didPop, _) {
       if (!didPop) unawaited(_close());
     },
-    child: CupertinoPageScaffold(
+    child: PebbleWorkspacePage(
+      area: PebbleArea.library,
       navigationBar: CupertinoNavigationBar(
         automaticallyImplyLeading: false,
         leading: CupertinoButton(
@@ -441,6 +444,7 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
       child: PebbleFormBody(
         maxWidth: 720,
         children: [
+              ToolTitle(_zh?'自动处理来信':'Automate incoming mail', _zh?'先定义匹配条件，再选择对新邮件执行的动作。':'Define the matches, then choose what happens to new mail.',icon:CupertinoIcons.wand_stars),
           if (_invalid)
             PebbleFormStatus(
               _zh
@@ -456,7 +460,7 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
               error: true,
             ),
           PebbleFormGroup(
-            title: _zh ? '规则' : 'Rule',
+            title: _zh ? '01  基本信息' : '01  Basics',
             children: [
               PebbleFormField(
                 fieldKey: const ValueKey('mail-rule-name'),
@@ -485,7 +489,7 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
             ],
           ),
           PebbleFormGroup(
-            title: _zh ? '匹配条件' : 'Conditions',
+            title: _zh ? '02  匹配条件' : '02  Conditions',
             children: [
               PebbleFormActionRow(
                 label: _zh ? '条件关系' : 'Match conditions',
@@ -590,7 +594,7 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: PebbleFormGroup(
-                title: _zh ? '执行动作' : 'Action',
+                title: _zh ? '03  执行动作' : '03  Action',
                 children: [
                   PebbleFormActionRow(
                     label: _zh ? '动作类型' : 'Action type',

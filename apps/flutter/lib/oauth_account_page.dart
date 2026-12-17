@@ -3,10 +3,13 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
+import 'pebble_secondary.dart';
+import 'deep_settings_layout.dart';
 import 'mail_actions.dart';
 import 'profile_editing_consent.dart';
 import 'pebble_form.dart';
 import 'rust_api.dart';
+import 'src/core/mobile_google_oauth.dart';
 
 class OAuthAccountPage extends StatefulWidget {
   const OAuthAccountPage({
@@ -16,12 +19,14 @@ class OAuthAccountPage extends StatefulWidget {
     required this.isCurrent,
     required this.actions,
     required this.provider,
+    this.reconnect,
   });
   final String profileDirectory;
   final ValueListenable<bool> current;
   final bool Function() isCurrent;
   final ProfileMailActions actions;
   final OAuthProvider provider;
+  final AccountSummary? reconnect;
   @override
   State<OAuthAccountPage> createState() => _OAuthAccountPageState();
 }
@@ -128,6 +133,7 @@ class _OAuthAccountPageState extends State<OAuthAccountPage> {
       await widget.actions.signInOAuth(
         directory: widget.profileDirectory,
         provider: widget.provider,
+        reconnectAccountId: widget.reconnect?.id,
         displayName: _name.text,
         accountLabel: _label.text,
         proxyPolicy: _policy,
@@ -141,6 +147,16 @@ class _OAuthAccountPageState extends State<OAuthAccountPage> {
         _saved = true;
         if (!_confirming) _finishSaved();
       }
+    } on SignInIssue catch (issue) {
+      if (_current) setState(() => _status = switch (issue) {
+        SignInIssue.configuration => _zh ? '这个版本未正确配置 $_provider 登录。请更新 Pebble；不需要更改邮箱密码。' : '$_provider sign-in is not configured for this build. Update Pebble; do not change your mailbox password.',
+        SignInIssue.cancelled => _zh ? '已取消登录，原邮箱没有改变。' : 'Sign-in cancelled. Your mailbox was not changed.',
+        SignInIssue.denied => _zh ? '服务商未完成授权。请检查所选账号与授权提示，再重试。' : 'The provider did not grant authorization. Check the selected account and consent prompt.',
+        SignInIssue.network => _zh ? '未能连接授权服务。请检查网络后重试。' : 'Could not reach the authorization service. Check your network and retry.',
+        SignInIssue.identity => _zh ? '登录的不是所选邮箱。请使用原 Google 账号；没有更改任何邮箱。' : 'This is not the selected mailbox. Choose the original Google account. No mailbox was changed.',
+        SignInIssue.callback => _zh ? '无法安全接收授权回调。请重新开始登录。' : 'Could not verify the sign-in callback. Start sign-in again.',
+        SignInIssue.needsReauth => _zh ? '此登录授权不能在本机使用。请重新授权原邮箱。' : 'This authorization cannot be used on this device. Reconnect the original mailbox.',
+      });
     } catch (_) {
       if (_current) {
         setState(
@@ -225,9 +241,10 @@ class _OAuthAccountPageState extends State<OAuthAccountPage> {
     onPopInvokedWithResult: (didPop, _) {
       if (!didPop) unawaited(_leave());
     },
-    child: CupertinoPageScaffold(
+    child: PebbleWorkspacePage(
+      area: PebbleArea.accounts,
       navigationBar: CupertinoNavigationBar(
-        middle: Text(_zh ? '添加 $_provider 邮箱' : 'Add $_provider mailbox'),
+        middle: Text(widget.reconnect == null ? (_zh ? '添加 $_provider 邮箱' : 'Add $_provider mailbox') : (_zh ? '重新授权原邮箱' : 'Reconnect your mailbox')),
       ),
       child: SafeArea(
         child: Center(
@@ -236,25 +253,22 @@ class _OAuthAccountPageState extends State<OAuthAccountPage> {
             child: ListView(
               padding: const EdgeInsets.all(20),
               children: [
-                Text(
-                  _zh
-                      ? '在系统浏览器中登录 $_provider。邮箱地址由服务商确认，密码不会交给 Pebble。授权有效期为 5 分钟。'
-                      : 'Sign in to $_provider in the system browser. The provider verifies your mailbox address; Pebble never receives your password. Authorization expires after 5 minutes.',
-                ),
-                const SizedBox(height: 20),
-                if (widget.provider == OAuthProvider.gmail)
+              ToolTitle(_zh?'连接 $_provider 邮箱':'Connect to $_provider', _zh?'在系统浏览器中授权；Pebble 不接触你的密码。':'Authorize in the system browser. Pebble never receives your password.',icon:CupertinoIcons.lock_shield),
+                if (widget.reconnect != null) Text(_zh ? '请选择原邮箱：${widget.reconnect!.email}' : 'Choose the original mailbox: ${widget.reconnect!.email}'),
+                if (widget.reconnect == null && widget.provider == OAuthProvider.gmail)
                   _field(
                     'name',
                     _name,
                     _zh ? '发件名称（可选）' : 'Sender name (optional)',
                   ),
-                _field(
+                if (widget.reconnect == null) _field(
                   'label',
                   _label,
                   _zh ? '本机账户标签（可选）' : 'Local account label (optional)',
                 ),
-                Text(_zh ? '此账户的网络代理' : 'Network proxy for this account'),
-                const SizedBox(height: 8),
+                SettingsDisclosure(label:_zh?'此账户的网络代理':'Network proxy for this account',
+                  summary:switch(_policy){AccountProxyPolicy.inherit=>_zh?'跟随全局':'Use global settings', AccountProxyPolicy.disabled=>_zh?'直连':'Direct', AccountProxyPolicy.custom=>_zh?'自定代理':'Custom'},
+                  children:[
                 for (final policy in AccountProxyPolicy.values)
                   CupertinoButton(
                     key: ValueKey('oauth-proxy-${policy.name}'),
@@ -301,6 +315,8 @@ class _OAuthAccountPageState extends State<OAuthAccountPage> {
                     number: true,
                   ),
                 ],
+                ]),
+                Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(_zh?'系统登录需在 5 分钟内完成。':'Complete system sign-in within 5 minutes.',style:TextStyle(fontSize:13,color:CupertinoColors.secondaryLabel.resolveFrom(context)))),
                 if (_invalid)
                   Text(
                     _zh ? '编辑会话或资料库已改变，请关闭并重新打开。' : 'The editing session or profile changed. Close and reopen this page.',
@@ -308,7 +324,8 @@ class _OAuthAccountPageState extends State<OAuthAccountPage> {
                 if (_status != null)
                   Semantics(liveRegion: true, child: Text(_status!)),
                 const SizedBox(height: 16),
-                CupertinoButton.filled(
+                pebblePrimaryButton(
+                  context,
                   key: const ValueKey('start-oauth-sign-in'),
                   onPressed: _busy || _confirming || !_current ? null : _signIn,
                   child: Text(

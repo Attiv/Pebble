@@ -462,6 +462,46 @@ class PushService {
     return secret;
   }
 
+  /// No OAuth token ever leaves the phone: the relay independently obtains a metadata-only grant.
+  Future<Map<String,String>> gmailRelayConnection(PushSettings expected,String accountId,String operation,
+      {String? flow,String? code}) async {
+    if(!{'start','status','finish','remove'}.contains(operation) || !deletableWatchId(accountId)){
+      throw MailValidationError('Invalid Gmail connection');
+    }
+    final c=await _loadConfig();_checkExpected(c,expected);
+    final account=store.getFullAccount(accountId);
+    if(!c.enabled || c.deviceSecret==null || account==null || account.provider!='gmail'){
+      throw MailValidationError('Register this device first');
+    }
+    final uri=endpointForServer(c.serverUrl,['v1','gmail','connection',operation]);
+    if(uri.scheme!='https'){throw MailValidationError('Gmail monitoring needs HTTPS');}
+    final request=http.Request('POST',uri)
+      ..followRedirects=false
+      ..headers.addAll({..._headers(c),'Content-Type':'application/json'})
+      ..body=jsonEncode({'account_id':accountId, if(operation=='start')'address':account.email, if(flow!=null)'flow':flow,if(code!=null)'code':code});
+    final result=await _send(_client.send(request).then(http.Response.fromStream),8192);
+    if(result.statusCode!=200)throw MailValidationError('Connection unavailable or authorization expired');
+    final obj=jsonDecode(result.body); if(obj is! Map)throw MailValidationError('Invalid response');
+    if(operation=='start'){
+      final url=Uri.tryParse(obj['url'] is String?obj['url'] as String:'');
+      final id=obj['flow'];
+      if(url==null||url.scheme!='https'||url.host!='accounts.google.com'||url.hasPort||url.userInfo.isNotEmpty||
+        url.path!='/o/oauth2/v2/auth'||url.hasFragment||url.queryParametersAll.values.any((v)=>v.length!=1)||
+        url.queryParameters['response_type']!='code'||url.queryParameters.containsKey('include_granted_scopes')||
+        url.queryParameters['client_id']?.endsWith('.apps.googleusercontent.com')!=true||
+        !RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(url.queryParameters['state']??'')||
+        !RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(url.queryParameters['code_challenge']??'')||
+        url.queryParameters['redirect_uri']!='${uri.origin}/v1/gmail/oauth/callback'||
+        url.queryParameters['scope']!='https://www.googleapis.com/auth/gmail.metadata'||
+        url.queryParameters['code_challenge_method']!='S256'||id is! String||!RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(id)){
+        throw MailValidationError('Untrusted Google authorization');
+      }
+      return {'flow':id,'url':url.toString()};
+    }
+    if(obj['enabled'] is! bool)throw MailValidationError('Invalid connection status');
+    return {'enabled':obj['enabled']==true?'true':'false'};
+  }
+
   Future<PushSettings> registerPushDevice(
     PushSettings expected,
     String platform,

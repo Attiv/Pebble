@@ -14,6 +14,7 @@ import 'dart:typed_data';
 
 import 'attachments.dart';
 import 'compose.dart';
+import 'compose_quote.dart';
 import 'connector.dart';
 import 'credentials.dart';
 import 'drafts.dart';
@@ -21,6 +22,7 @@ import 'flags.dart';
 import 'gmail_provider.dart';
 import 'imap_provider.dart';
 import 'imap_remote_drafts.dart';
+import 'mime_parser.dart' show decodeMailSubject;
 import 'models.dart';
 import 'oauth.dart';
 import 'outlook_provider.dart';
@@ -77,6 +79,7 @@ class ComposeContent {
     required this.subject,
     required this.bodyText,
     required this.bodyHtml,
+    this.quote,
     required this.inReplyTo,
     required this.attachments,
   });
@@ -88,6 +91,7 @@ class ComposeContent {
   final String subject;
   final String bodyText;
   final String? bodyHtml;
+  final ComposeQuote? quote;
   final String? inReplyTo;
   final List<ComposeAttachment> attachments;
 }
@@ -101,6 +105,7 @@ class ComposeInput {
     this.subject = '',
     this.bodyText = '',
     this.bodyHtml,
+    this.quote,
     this.inReplyTo,
     this.attachmentIds = const [],
   });
@@ -112,6 +117,7 @@ class ComposeInput {
   final String subject;
   final String bodyText;
   final String? bodyHtml;
+  final ComposeQuote? quote;
   final String? inReplyTo;
   final List<String> attachmentIds;
 
@@ -124,6 +130,7 @@ class ComposeInput {
         subject: subject,
         bodyText: bodyText,
         bodyHtml: bodyHtml,
+        quote: quote,
         inReplyTo: inReplyTo,
         attachmentIds: attachmentIds,
       );
@@ -395,12 +402,15 @@ class ComposeSessionService {
 
   DraftMessage _composeDraft(String accountId, ComposeInput input, bool sending) {
     _composeAccount(accountId);
+    final quote = input.quote;
+    final bodyText = quote?.appendToText(input.bodyText) ?? input.bodyText;
+    final bodyHtml =
+        quote?.appendToHtml(input.bodyText, input.bodyHtml) ?? input.bodyHtml;
     if (input.subject.contains('\r') ||
         input.subject.contains('\n') ||
         utf8.encode(input.subject).length > 16384 ||
-        utf8.encode(input.bodyText).length > 10 * 1024 * 1024 ||
-        (input.bodyHtml != null &&
-            utf8.encode(input.bodyHtml!).length > 10 * 1024 * 1024) ||
+        utf8.encode(bodyText).length > 10 * 1024 * 1024 ||
+        (bodyHtml != null && utf8.encode(bodyHtml).length > 10 * 1024 * 1024) ||
         (input.inReplyTo != null && input.inReplyTo!.runes.any(_isControlRune)) ||
         input.to.length + input.cc.length + input.bcc.length > 1000) {
       throw composeInvalid();
@@ -474,8 +484,11 @@ class ComposeSessionService {
       cc: cc,
       bcc: bcc,
       subject: input.subject,
-      bodyText: input.bodyText,
-      bodyHtml: input.bodyHtml,
+      bodyText: bodyText,
+      bodyHtml: bodyHtml,
+      localBodyHtml: sending || quote == null
+          ? null
+          : quote.localDraftHtml(input.bodyText, input.bodyHtml),
       inReplyTo: input.inReplyTo,
       attachmentPaths: paths,
     );
@@ -498,23 +511,30 @@ class ComposeSessionService {
   ComposeContent _contentFromMessage(
     MailMessage message,
     List<MailAttachmentRecord> attachments,
-  ) =>
-      ComposeContent(
-        draftId: message.id,
-        to: [for (final a in message.toList) a.address],
-        cc: [for (final a in message.ccList) a.address],
-        bcc: [for (final a in message.bccList) a.address],
-        subject: message.subject,
-        bodyText: message.bodyText.isEmpty
-            ? stripHtmlForSnippet(message.bodyHtmlRaw)
-            : message.bodyText,
-        bodyHtml: message.bodyHtmlRaw.isEmpty ? null : message.bodyHtmlRaw,
-        inReplyTo: message.inReplyTo,
-        attachments: [
-          for (final a in attachments)
-            ComposeAttachment(id: a.id, filename: a.filename, size: a.size),
-        ],
-      );
+  ) {
+    final parts = ComposeQuote.fromLocalDraft(message.bodyText, message.bodyHtmlRaw);
+    return ComposeContent(
+      draftId: message.id,
+      to: [for (final a in message.toList) a.address],
+      cc: [for (final a in message.ccList) a.address],
+      bcc: [for (final a in message.bccList) a.address],
+      subject: message.inReplyTo == null
+          ? message.subject
+          : decodeMailSubject(message.subject),
+      bodyText: parts?.text ?? (message.bodyText.isEmpty
+          ? stripHtmlForSnippet(message.bodyHtmlRaw)
+          : message.bodyText),
+      bodyHtml: parts != null
+          ? parts.html
+          : message.bodyHtmlRaw.isEmpty ? null : message.bodyHtmlRaw,
+      quote: parts?.quote,
+      inReplyTo: message.inReplyTo,
+      attachments: [
+        for (final a in attachments)
+          ComposeAttachment(id: a.id, filename: a.filename, size: a.size),
+      ],
+    );
+  }
 
   // -------------------------------------------------------------------------
   // Save / delete / send
@@ -611,6 +631,7 @@ class ComposeSessionService {
     final account = _composeAccount(scope.accountId);
     final forwarding = intent == ComposeIntent.forward;
     final prefix = forwarding ? 'Fwd:' : 'Re:';
+    final subject = decodeMailSubject(message.subject);
     final seen = <String>{account.email.toLowerCase()};
     final to = <String>[];
     final cc = <String>[];
@@ -627,10 +648,12 @@ class ComposeSessionService {
         }
       }
     }
-    final text = message.bodyText.isEmpty
-        ? stripHtmlForSnippet(message.bodyHtmlRaw)
-        : message.bodyText;
-    final quote = text.split('\n').map((line) => '> $line').join('\n');
+    final quote = ComposeQuote.fromOriginal(
+      fromName: message.fromName,
+      fromAddress: message.fromAddress,
+      bodyText: message.bodyText,
+      bodyHtml: message.bodyHtmlRaw,
+    );
     final sourceAttachments = forwarding
         ? store.listAttachmentsByMessage(message.id)
         : const <MailAttachmentRecord>[];
@@ -673,11 +696,12 @@ class ComposeSessionService {
       to: to,
       cc: cc,
       bcc: const [],
-      subject: message.subject.toLowerCase().startsWith(prefix.toLowerCase())
-          ? message.subject
-          : '$prefix ${message.subject}',
-      bodyText: '\n\n${message.fromName} <${message.fromAddress}>:\n$quote',
+      subject: subject.toLowerCase().startsWith(prefix.toLowerCase())
+          ? subject
+          : '$prefix $subject',
+      bodyText: '',
       bodyHtml: null,
+      quote: quote,
       inReplyTo: forwarding ? null : message.messageIdHeader,
       attachments: uploaded,
     );
@@ -956,8 +980,8 @@ class CanonicalDraft {
         cc: _canonicalAddresses(content.cc),
         bcc: _canonicalAddresses(content.bcc),
         subject: content.subject.trim(),
-        bodyText: _canonicalText(content.bodyText),
-        bodyHtml: _canonicalHtml(content.bodyHtml),
+        bodyText: _canonicalText(content.quote?.appendToText(content.bodyText) ?? content.bodyText),
+        bodyHtml: _canonicalHtml(content.quote?.appendToHtml(content.bodyText, content.bodyHtml) ?? content.bodyHtml),
         inReplyTo: content.inReplyTo?.trim(),
         attachments: _canonicalAttachments([
           for (final a in content.attachments) (a.filename, a.size),

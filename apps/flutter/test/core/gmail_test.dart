@@ -122,7 +122,7 @@ void main() {
         'payload': {
           'mimeType': 'multipart/mixed',
           'headers': [
-            {'name': 'Subject', 'value': 'Hi there'},
+            {'name': 'Subject', 'value': 'Hi there =?UTF-8?B?5Lit5paH?='},
             {'name': 'From', 'value': 'Alice <alice@example.com>'},
             {'name': 'To', 'value': 'Bob <bob@example.com>, carol@example.com'},
             {'name': 'Message-ID', 'value': '<m1@example.com>'},
@@ -156,7 +156,7 @@ void main() {
 
       final message = fetched.message;
       expect(message.remoteId, 'gm1');
-      expect(message.subject, 'Hi there');
+      expect(message.subject, 'Hi there 中文');
       expect(message.fromAddress, 'alice@example.com');
       expect(message.fromName, 'Alice');
       expect(message.toList.length, 2);

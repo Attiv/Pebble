@@ -1,6 +1,8 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'pebble_secondary.dart';
+import 'deep_settings_layout.dart';
 import 'pebble_form.dart';
 import 'pebble_tokens.dart';
 import 'profile_accounts.dart';
@@ -64,9 +66,6 @@ class _AboutPageState extends State<AboutPage> {
   bool _healthFailed = false;
   bool _updateFailed = false;
   bool _openFailed = false;
-  AppLogSnapshot? _log;
-  bool _logBusy = false;
-  bool _logFailed = false;
   int _generation = 0;
 
   bool get _zh => Localizations.localeOf(context).languageCode == 'zh';
@@ -92,8 +91,6 @@ class _AboutPageState extends State<AboutPage> {
       _update = null;
       _healthBusy = _updateBusy = _opening = false;
       _healthFailed = _updateFailed = _openFailed = false;
-      _log = null;
-      _logBusy = _logFailed = false;
       _loadVersion();
     }
   }
@@ -199,198 +196,244 @@ class _AboutPageState extends State<AboutPage> {
     }
   }
 
-  Future<void> _readLog() async {
-    if (_logBusy) return;
+  String _t(String zh, String en) => _zh ? zh : en;
+  void _diagnostics() {
     final generation = _generation;
-    setState(() {
-      _logBusy = true;
-      _logFailed = false;
-    });
-    try {
-      final log = await widget.loadLog();
-      if (_current(generation)) setState(() => _log = log);
-    } catch (_) {
-      if (_current(generation)) setState(() => _logFailed = true);
-    } finally {
-      if (_current(generation)) setState(() => _logBusy = false);
-    }
+    Navigator.of(context).push(
+      CupertinoPageRoute<void>(
+        builder: (_) => _DiagnosticsPanel(
+          load: () async {
+            if (!_current(generation)) throw StateError('Page changed');
+            final result = await widget.loadLog();
+            if (!_current(generation)) throw StateError('Page changed');
+            return result;
+          },
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final update = _update;
-    final ink = PebbleColors.text.resolveFrom(context);
-    final secondary = PebbleColors.textSecondary.resolveFrom(context);
-    return CupertinoPageScaffold(
+    return PebbleWorkspacePage(
+      area: PebbleArea.device,
       navigationBar: CupertinoNavigationBar(
-        middle: Text(_zh ? '关于与检查' : 'About and checks'),
+        middle: Text(_t('关于与检查', 'About and checks')),
       ),
-      child: PebbleFormBody(
-        children: [
-          // 版本区：应用名 + 版本号，弱化说明文字
-          Padding(
-            padding: const EdgeInsets.fromLTRB(6, 8, 6, 0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Pebble',
-                  style: TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w700,
-                    color: ink,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  _version == null
-                      ? (_zh
-                            ? '版本信息暂不可用，请重试检查。'
-                            : 'Version unavailable. Retry the check.')
-                      : '${_zh ? '源代码版本' : 'Source version'}: $_version',
-                  style: TextStyle(fontSize: 14, color: secondary),
-                ),
-              ],
-            ),
-          ),
-          PebbleFormGroup(
-            title: _zh ? '资料库' : 'Profile',
-            footnote: _zh
-                ? '健康检查只读取当前资料库中的账户列表，不验证邮箱连接，也不会更改邮件。'
-                : 'Health checks only read accounts in the current profile. They do not test mailbox connections or change mail.',
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 30),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              PebbleFormActionRow(
-                actionKey: const ValueKey('check-profile-health'),
-                label: _zh ? '检查资料库' : 'Check profile health',
-                icon: CupertinoIcons.heart,
-                onPressed: _healthBusy ? null : _checkHealth,
+              ToolTitle(
+                'Pebble',
+                _version == null
+                    ? _t('版本信息暂不可用', 'Version unavailable')
+                    : _t('源代码版本：$_version', 'Source version: $_version'),
+                icon: CupertinoIcons.envelope,
               ),
-              if (_healthBusy)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  child: Center(
-                    child: CupertinoActivityIndicator(
-                      // 弹层盖在上面时暂停，避免动画永不静止。
-                      animating: ModalRoute.isCurrentOf(context) ?? true,
-                    ),
+              ToolSection(_t('资料库健康检查', 'Profile health'), [
+                ToolCommand(
+                  'check-profile-health',
+                  _t('检查资料库', 'Check profile health'),
+                  CupertinoIcons.heart,
+                  _healthBusy ? null : _checkHealth,
+                ),
+                ToolHint(
+                  _t(
+                    '只检查资料库是否可读，不连接邮箱或更改邮件。',
+                    'Checks local readability without connecting to mailboxes or changing mail.',
                   ),
                 ),
+                if (_healthBusy) const CupertinoActivityIndicator(),
+                if (_health != null) PebbleFormStatus(_health!),
+                if (_healthFailed)
+                  PebbleFormStatus(
+                    _t(
+                      '无法读取当前资料库，请检查访问权限后重试。',
+                      'The current profile could not be read. Check access and retry.',
+                    ),
+                    error: true,
+                  ),
+              ]),
+              ToolSection(_t('版本更新', 'Updates'), [
+                ToolCommand(
+                  'check-app-update',
+                  _t('检查更新', 'Check for updates'),
+                  CupertinoIcons.arrow_down_circle,
+                  _updateBusy || _opening ? null : _checkUpdate,
+                ),
+                ToolHint(
+                  _t(
+                    '只向 GitHub 查询版本，不会自动安装。商店版请在商店更新。',
+                    'Checks GitHub for a newer version without installing it. Store editions update through their store.',
+                  ),
+                ),
+                if (_updateBusy || _opening)
+                  CupertinoActivityIndicator(
+                    animating: ModalRoute.isCurrentOf(context) ?? true,
+                  ),
+                if (update != null)
+                  PebbleFormStatus(
+                    update.isNewer
+                        ? '${_t('有新版本', 'New version available')}: ${update.latestVersion}'
+                        : '${_t('没有更新的版本', 'No newer version')} (${update.latestVersion})',
+                  ),
+                if (update?.isNewer == true)
+                  ToolCommand(
+                    'open-release-page',
+                    _t('查看发布页', 'View release page'),
+                    CupertinoIcons.arrow_up_right_square,
+                    _opening ? null : _openRelease,
+                  ),
+                if (_updateFailed)
+                  PebbleFormStatus(
+                    _t(
+                      '更新信息暂不可用，请检查连接后重试。',
+                      'Update information is unavailable. Check the connection and retry.',
+                    ),
+                    error: true,
+                  ),
+                if (_openFailed)
+                  PebbleFormStatus(
+                    _t(
+                      '无法在外部应用打开发布页，请重试。',
+                      'The release page could not be opened externally. Retry.',
+                    ),
+                    error: true,
+                  ),
+              ]),
+              ToolSection(_t('诊断与日志', 'Diagnostics and logs'), [
+                ToolCommand(
+                  'open-diagnostics',
+                  _t('查看诊断日志', 'View diagnostic log'),
+                  CupertinoIcons.doc_text_search,
+                  _diagnostics,
+                ),
+              ]),
             ],
           ),
-          if (_health != null) PebbleFormStatus(_health!),
-          if (_healthFailed)
-            PebbleFormStatus(
-              _zh
-                  ? '无法读取当前资料库，请检查访问权限后重试。'
-                  : 'The current profile could not be read. Check access and retry.',
-              error: true,
-            ),
-          PebbleFormGroup(
-            title: _zh ? '版本更新' : 'Updates',
-            footnote: _zh
-                ? '检查更新会连接 GitHub，仅比较版本；不会自动下载或安装。商店版本请在相应商店更新。'
-                : 'Checking connects to GitHub and compares versions only. Nothing is downloaded or installed automatically. Update store editions through their store.',
+        ),
+      ),
+    );
+  }
+}
+
+class _DiagnosticsPanel extends StatefulWidget {
+  const _DiagnosticsPanel({required this.load});
+  final Future<AppLogSnapshot> Function() load;
+  @override
+  State<_DiagnosticsPanel> createState() => _DiagnosticsPanelState();
+}
+
+class _DiagnosticsPanelState extends State<_DiagnosticsPanel> {
+  bool busy = false, failed = false;
+  AppLogSnapshot? log;
+  Future<void> _load() async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      failed = false;
+      log = null;
+    });
+    try {
+      final value = await widget.load();
+      if (mounted) setState(() => log = value);
+    } catch (_) {
+      if (mounted) setState(() => failed = true);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final zh = Localizations.localeOf(c).languageCode == 'zh';
+    String t(String a, String b) => zh ? a : b;
+    return PebbleWorkspacePage(
+      key: const ValueKey('diagnostic-page'),
+      area: PebbleArea.device,
+      navigationBar: CupertinoNavigationBar(
+        previousPageTitle: t('关于', 'About'),
+        middle: Text(t('本机诊断', 'Local diagnostics')),
+      ),
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 22, 24, 30),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              PebbleFormActionRow(
-                actionKey: const ValueKey('check-app-update'),
-                label: _zh ? '检查更新' : 'Check for updates',
-                icon: CupertinoIcons.arrow_down_circle,
-                onPressed: _updateBusy || _opening ? null : _checkUpdate,
-              ),
-              if (update?.isNewer == true)
-                PebbleFormActionRow(
-                  actionKey: const ValueKey('open-release-page'),
-                  label: _zh ? '查看发布页' : 'View release page',
-                  icon: CupertinoIcons.arrow_up_right_square,
-                  onPressed: _opening ? null : _openRelease,
+              ToolTitle(
+                t('诊断日志', 'Diagnostic log'),
+                t(
+                  '仅在本机读取最近的运行记录，不会上传。',
+                  'View recent activity on this device. Nothing is uploaded.',
                 ),
-              if (_updateBusy || _opening)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  child: Center(
-                    child: CupertinoActivityIndicator(
-                      // 弹层盖在上面时暂停，避免动画永不静止。
-                      animating: ModalRoute.isCurrentOf(context) ?? true,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          if (update != null)
-            PebbleFormStatus(
-              update.isNewer
-                  ? '${_zh ? '有新版本' : 'New version available'}: ${update.latestVersion}'
-                  : '${_zh ? '没有更新的版本' : 'No newer version'} (${update.latestVersion})',
-            ),
-          if (_updateFailed)
-            PebbleFormStatus(
-              _zh
-                  ? '更新信息暂不可用，请检查连接后重试。'
-                  : 'Update information is unavailable. Check the connection and retry.',
-              error: true,
-            ),
-          if (_openFailed)
-            PebbleFormStatus(
-              _zh
-                  ? '无法在外部应用打开发布页，请重试。'
-                  : 'The release page could not be opened externally. Retry.',
-              error: true,
-            ),
-          PebbleFormGroup(
-            title: _zh ? '诊断' : 'Diagnostics',
-            footnote: _zh
-                ? '诊断日志只显示最近内容，路径不会暴露给其他应用。'
-                : 'Diagnostics show only the recent log tail and never hand the file to another app.',
-            children: [
-              PebbleFormActionRow(
-                actionKey: const ValueKey('read-app-log'),
-                label: _zh ? '读取诊断日志' : 'Read diagnostic log',
                 icon: CupertinoIcons.doc_text,
-                onPressed: _logBusy ? null : _readLog,
               ),
-              if (_logBusy)
+              ToolCommand(
+                'read-app-log',
+                log == null
+                    ? t('读取最近日志', 'Read recent log')
+                    : t('刷新日志', 'Refresh log'),
+                CupertinoIcons.refresh,
+                busy ? null : _load,
+                primary: log == null,
+              ),
+              if (busy) const CupertinoActivityIndicator(),
+              if (failed)
+                PebbleFormStatus(
+                  t(
+                    '无法读取诊断日志，请稍后重试。',
+                    'The diagnostic log could not be read. Retry later.',
+                  ),
+                  error: true,
+                ),
+              if (log != null) ...[
+                const SizedBox(height: 16),
+                ToolSection(
+                  log!.truncated
+                      ? t('最近的片段', 'Recent excerpt')
+                      : t('完整日志', 'Full log'),
+                  [
+                    if (log!.content.isEmpty)
+                      ToolHint(t('当前没有可显示的记录。', 'No entries to display.'))
+                    else
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: PebbleColors.sunken.resolveFrom(c),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          log!.content,
+                          textDirection: TextDirection.ltr,
+                          style: TextStyle(
+                            fontFamily: 'Menlo',
+                            fontSize: 13,
+                            height: 1.65,
+                            color: PebbleColors.text.resolveFrom(c),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ] else if (!busy && !failed)
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  child: Center(
-                    child: CupertinoActivityIndicator(
-                      // 弹层盖在上面时暂停，避免动画永不静止。
-                      animating: ModalRoute.isCurrentOf(context) ?? true,
+                  padding: const EdgeInsets.only(top: 12),
+                  child: ToolHint(
+                    t(
+                      '按需读取，最多显示最近 64 KiB。',
+                      'Read on demand, up to the latest 64 KiB.',
                     ),
                   ),
                 ),
             ],
           ),
-          if (_log != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: PebbleColors.sunken.resolveFrom(context),
-                  border: Border.all(
-                    color: PebbleColors.border.resolveFrom(context),
-                  ),
-                  borderRadius: BorderRadius.circular(PebbleRadius.control),
-                ),
-                padding: const EdgeInsets.all(12),
-                child: Text(
-                  '${_log!.truncated ? (_zh ? '日志已截断' : 'Log truncated') : (_zh ? '完整日志' : 'Full log')}\n${_log!.content}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 1.5,
-                    fontFamily: 'Menlo',
-                    color: secondary,
-                  ),
-                ),
-              ),
-            ),
-          if (_logFailed)
-            PebbleFormStatus(
-              _zh
-                  ? '无法读取诊断日志，请稍后重试。'
-                  : 'The diagnostic log could not be read. Retry later.',
-              error: true,
-            ),
-        ],
+        ),
       ),
     );
   }

@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
+import 'pebble_secondary.dart';
 import 'mail_actions.dart';
 import 'pebble_form.dart';
 import 'rust_api.dart';
@@ -229,16 +230,15 @@ class _BoardPositionEditorState extends State<BoardPositionEditor> {
                         MediaQuery.viewInsetsOf(context).bottom) *
                     .85,
               ),
-              child: CupertinoPopupSurface(
+              child: PebbleEditorSurface(
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.all(20),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      PebbleFormTitle(
-  zh ? '卡片排序值' : 'Card order value',
-),
+                      PebbleEditorHeading(
+  zh ? '卡片排序值' : 'Card order value', icon: CupertinoIcons.square_grid_2x2),
                       const SizedBox(height: 16),
                       if (!current)
                         Text(
@@ -308,9 +308,9 @@ class _BoardPositionEditorState extends State<BoardPositionEditor> {
                               ),
                             ),
                           const SizedBox(height: 20),
-                          CupertinoButton.filled(
+                          pebblePrimaryButton(
+                            context,
                             key: const ValueKey('save-board-position'),
-                            foregroundColor: const Color(0xff1e1e1e),
                             onPressed: !_saving && !_confirming && _dirty
                                 ? _save
                                 : null,

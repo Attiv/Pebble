@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A5CD00000000000000000001 /* FirstRunProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5CD00000000000000000002 /* FirstRunProfile.swift */; };
+		A5CD00000000000000000003 /* FINAL_SCHEMA.sql in Resources */ = {isa = PBXBuildFile; fileRef = A5CD00000000000000000004 /* FINAL_SCHEMA.sql */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
 		3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = 3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */; };
@@ -29,6 +31,11 @@
 		E1450000000000000000001E /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = E1450000000000000000001B /* Localizable.strings */; };
 		E14500000000000000000020 /* PebbleWakeupSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1450000000000000000001F /* PebbleWakeupSync.swift */; };
 		E94BE881EDC75A6302445A9D /* Pods_RunnerTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F35D6774F5B792290982D7B0 /* Pods_RunnerTests.framework */; };
+		BD9231000000000000000031 /* ProfileCryptoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD9231000000000000000035 /* ProfileCryptoStore.swift */; };
+		BD9231000000000000000032 /* ProfileCryptoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD9231000000000000000035 /* ProfileCryptoStore.swift */; };
+		BD9231000000000000000041 /* GmailBetaAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD9231000000000000000040 /* GmailBetaAlert.swift */; };
+		BD9231000000000000000042 /* GmailBetaAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD9231000000000000000040 /* GmailBetaAlert.swift */; };
+		BD9231000000000000000033 /* GmailForeground.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD9231000000000000000036 /* GmailForeground.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -73,6 +80,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A5CD00000000000000000002 /* FirstRunProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstRunProfile.swift; sourceTree = "<group>"; };
+		A5CD00000000000000000004 /* FINAL_SCHEMA.sql */ = {isa = PBXFileReference; lastKnownFileType = text; name = FINAL_SCHEMA.sql; path = ../../FINAL_SCHEMA.sql; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
 		2BAD0AC903328A34C871B200 /* Pods-Runner.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"; sourceTree = "<group>"; };
@@ -110,6 +119,9 @@
 		F1A000000000000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		F1A000000000000000000002 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PebbleNotificationService/PrivacyInfo.xcprivacy; sourceTree = SOURCE_ROOT; };
 		F35D6774F5B792290982D7B0 /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		BD9231000000000000000035 /* ProfileCryptoStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PebbleNotificationService/ProfileCryptoStore.swift; sourceTree = "<group>"; };
+		BD9231000000000000000040 /* GmailBetaAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PebbleNotificationService/GmailBetaAlert.swift; sourceTree = SOURCE_ROOT; };
+		BD9231000000000000000036 /* GmailForeground.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GmailForeground.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -209,6 +221,9 @@
 				1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */,
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
+				BD9231000000000000000036 /* GmailForeground.swift */,
+				A5CD00000000000000000002 /* FirstRunProfile.swift */,
+				A5CD00000000000000000004 /* FINAL_SCHEMA.sql */,
 				B4EBB1E00000000000000012 /* MailNotifications.swift */,
 				B4EBB1E00000000000000002 /* PebbleKeychainGroup.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
@@ -232,6 +247,8 @@
 				F1A000000000000000000002 /* PrivacyInfo.xcprivacy */,
 				E1450000000000000000000A /* NotificationService.swift */,
 				E1450000000000000000000C /* NotificationDelivery.swift */,
+				BD9231000000000000000035 /* ProfileCryptoStore.swift */,
+				BD9231000000000000000040 /* GmailBetaAlert.swift */,
 				E1450000000000000000001F /* PebbleWakeupSync.swift */,
 				E14500000000000000000017 /* Info.plist */,
 				E1450000000000000000001A /* PebbleNotificationService.entitlements */,
@@ -367,6 +384,7 @@
 				97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */,
 				E1450000000000000000001E /* Localizable.strings in Resources */,
 				3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */,
+				A5CD00000000000000000003 /* FINAL_SCHEMA.sql in Resources */,
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
 			);
@@ -434,7 +452,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "/bin/sh \"$FLUTTER_ROOT/packages/flutter_tools/bin/xcode_backend.sh\" build";
+			shellScript = "/bin/sh \"$SRCROOT/Flutter/build_with_google_oauth.sh\"";
 		};
 		A4F8275885EC5339FC85795D /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -475,6 +493,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
+				BD9231000000000000000031 /* ProfileCryptoStore.swift in Sources */,
+				BD9231000000000000000041 /* GmailBetaAlert.swift in Sources */,
+				BD9231000000000000000033 /* GmailForeground.swift in Sources */,
+				A5CD00000000000000000001 /* FirstRunProfile.swift in Sources */,
 				B4EBB1E00000000000000011 /* MailNotifications.swift in Sources */,
 				B4EBB1E00000000000000001 /* PebbleKeychainGroup.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
@@ -488,6 +510,8 @@
 			files = (
 				E1450000000000000000000B /* NotificationService.swift in Sources */,
 				E1450000000000000000000D /* NotificationDelivery.swift in Sources */,
+				BD9231000000000000000032 /* ProfileCryptoStore.swift in Sources */,
+				BD9231000000000000000042 /* GmailBetaAlert.swift in Sources */,
 				E14500000000000000000020 /* PebbleWakeupSync.swift in Sources */,
 				E1450000000000000000000F /* PebbleKeychainGroup.swift in Sources */,
 			);

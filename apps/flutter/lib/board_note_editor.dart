@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'pebble_secondary.dart';
 import 'pebble_form.dart';
 import 'mail_actions.dart';
 import 'board_note_import.dart';
@@ -379,16 +380,15 @@ class _BoardNoteEditorState extends State<BoardNoteEditor> {
                         MediaQuery.viewInsetsOf(context).bottom) *
                     .85,
               ),
-              child: CupertinoPopupSurface(
+              child: PebbleEditorSurface(
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.all(20),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      PebbleFormTitle(
-  zh ? '看板备注' : 'Board note',
-),
+                      PebbleEditorHeading(
+  zh ? '看板备注' : 'Board note', icon: CupertinoIcons.square_grid_2x2),
                       const SizedBox(height: 16),
                       if (!current)
                         Text(
@@ -495,9 +495,9 @@ class _BoardNoteEditorState extends State<BoardNoteEditor> {
                               ),
                             ),
                           const SizedBox(height: 20),
-                          CupertinoButton.filled(
+                          pebblePrimaryButton(
+                            context,
                             key: const ValueKey('save-board-note'),
-                            foregroundColor: const Color(0xff1e1e1e),
                             onPressed:
                                 !_saving &&
                                     !_confirming &&

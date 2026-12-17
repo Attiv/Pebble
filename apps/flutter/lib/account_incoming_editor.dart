@@ -4,6 +4,8 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/material.dart' show SelectableText;
 import 'package:flutter/foundation.dart';
 
+import 'pebble_secondary.dart';
+import 'pebble_touch.dart';
 import 'mail_actions.dart';
 import 'pebble_form.dart';
 import 'rust_api.dart';
@@ -292,25 +294,24 @@ class _AccountIncomingEditorState extends State<AccountIncomingEditor> {
           padding: EdgeInsets.only(bottom: keyboard),
           child: SafeArea(
             child: Center(
-              heightFactor: 1,
+              heightFactor: PebbleTouch.enabled ? 1 : null,
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   maxWidth: 600,
                   maxHeight:
                       (MediaQuery.sizeOf(context).height - keyboard) * .85,
                 ),
-                child: CupertinoPopupSurface(
+                child: PebbleEditorSurface(settings: true,
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(20),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        PebbleFormTitle(
+                        PebbleEditorHeading(
   zh
                                 ? '收信设置（$protocol）'
-                                : 'Incoming settings ($protocol)',
-),
+                                : 'Incoming settings ($protocol)', section:zh?'收信连接':'Incoming connection', icon: CupertinoIcons.tray),
                         const SizedBox(height: 16),
                         if (!_current)
                           Text(
@@ -341,6 +342,7 @@ class _AccountIncomingEditorState extends State<AccountIncomingEditor> {
                             _initial!.host,
                             textDirection: TextDirection.ltr,
                           ),
+                          PebbleSectionCaption(zh?'服务器与安全':'Server and security'),
                           _field(
                             'account-incoming-port',
                             zh ? '端口' : 'Port',
@@ -393,6 +395,7 @@ class _AccountIncomingEditorState extends State<AccountIncomingEditor> {
                             _initial!.username,
                             textDirection: TextDirection.ltr,
                           ),
+                          PebbleSectionCaption(zh?'账户登录':'Account sign-in'),
                           _field(
                             'account-incoming-password',
                             zh ? '新收信密码' : 'New incoming password',
@@ -447,9 +450,9 @@ class _AccountIncomingEditorState extends State<AccountIncomingEditor> {
                                         : 'Check incoming connection'),
                             ),
                           ),
-                          CupertinoButton.filled(
+                          pebblePrimaryButton(
+                            context,
                             key: const ValueKey('save-account-incoming'),
-                            foregroundColor: const Color(0xff1e1e1e),
                             onPressed: _working || !_dirty
                                 ? null
                                 : () => _submit(check: false),

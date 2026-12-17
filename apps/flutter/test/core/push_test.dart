@@ -47,9 +47,11 @@ void main() {
   late String accountId;
   late List<http.BaseRequest> requests;
 
+  http.Response Function(http.BaseRequest)? gmailFixture;
   http.Response respond(http.BaseRequest request) {
     requests.add(request);
     final path = request.url.path;
+    if (path.startsWith('/v1/gmail/connection/') && gmailFixture != null) return gmailFixture!(request);
     if (request.method == 'POST' && path.endsWith('/v1/devices/register')) {
       return http.Response(jsonEncode({'device_secret': 's3cret'}), 200);
     }
@@ -94,6 +96,7 @@ void main() {
     ));
     accountId = account.id;
     requests = [];
+    gmailFixture=null;
     push = PushService(
       store: store,
       creds: creds,
@@ -116,6 +119,41 @@ void main() {
       settings, 'ios', 'token-1', 'com.example.pebble',
     );
   }
+
+  test('Gmail mobile pairing binds a registered account and safe browser destination without device mailbox credentials', () async {
+    final settings = await enabledRegistered();
+    final db = sqlite3.open('${dir.path}/pebble.db');
+    db.execute("INSERT INTO accounts(id,email,provider,created_at,updated_at) VALUES('synthetic-gmail','nobody@example.invalid','gmail',0,0)");
+    db.dispose();
+    const account = 'synthetic-gmail';
+    final fakeFlow = 'x' * 43;
+    final params = {'response_type':'code','client_id':'synthetic.apps.googleusercontent.com','redirect_uri':'${Uri.parse(settings.serverUrl).origin}/v1/gmail/oauth/callback','scope':'https://www.googleapis.com/auth/gmail.metadata','state':'s'*43,'code_challenge':'c'*43,'code_challenge_method':'S256'};
+    bool enabled = false;
+    gmailFixture = (req) {
+      expect(req.method,'POST'); expect(req.followRedirects,isFalse);
+      expect(req.headers['authorization'],startsWith('Bearer '));
+      final body=jsonDecode((req as http.Request).body) as Map<String,dynamic>;
+      expect(body['account_id'],account);
+      expect(body.keys.toSet().difference({'account_id','address','flow','code'}), isEmpty);
+      final action=req.url.pathSegments.last;
+      expect(body['address'],action=='start'?'nobody@example.invalid':null);
+      if(action=='start')return http.Response(jsonEncode({'flow':fakeFlow,'url':Uri.https('accounts.google.com','/o/oauth2/v2/auth',params).toString()}),200);
+      if(action=='finish'){expect(body['flow'],fakeFlow);expect(body['code'],'12345678');enabled=true;}
+      if(action=='remove')enabled=false;
+      return http.Response(jsonEncode({'enabled':enabled}),200);
+    };
+    expect((await push.gmailRelayConnection(settings,account,'status'))['enabled'],'false');
+    expect((await push.gmailRelayConnection(settings,account,'start'))['flow'],fakeFlow);
+    expect((await push.gmailRelayConnection(settings,account,'finish',flow:fakeFlow,code:'12345678'))['enabled'],'true');
+    expect((await push.gmailRelayConnection(settings,account,'remove'))['enabled'],'false');
+    for(final kv in {'scope':'https://mail.google.com/','redirect_uri':'https://wrong.invalid/callback','state':'','code_challenge_method':'plain'}.entries){
+      final old=params[kv.key]!;params[kv.key]=kv.value;
+      await expectLater(push.gmailRelayConnection(settings,account,'start'),throwsA(isA<MailValidationError>()));params[kv.key]=old;
+    }
+    final before=requests.length;
+    await expectLater(push.gmailRelayConnection(settings,accountId,'start'),throwsA(isA<MailValidationError>()));
+    expect(requests.length,before);
+  });
 
   test('server URL validation mirrors the Rust rules', () {
     expect(validatePushServerUrl('https://relay.example.com/'),

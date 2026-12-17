@@ -19,6 +19,19 @@ final class MailNotifications: NSObject, UNUserNotificationCenterDelegate {
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(false); return }
       switch call.method {
+      case "restoreEnabled":
+        // Cold start only reads Apple's current permission. Rehydrating an app
+        // preference never prompts, revokes permission or overwrites the choice.
+        let generation = self.generation
+        self.center.getNotificationSettings { settings in
+          DispatchQueue.main.async {
+            guard self.generation == generation else { result(false); return }
+            let status = Self.statusName(settings.authorizationStatus)
+            let allowed = ["authorized", "provisional", "ephemeral"].contains(status)
+            if allowed && self.prefix == nil { self.prefix = "pebble.mail.\(UUID().uuidString)." }
+            result(allowed)
+          }
+        }
       case "setEnabled":
         guard let enabled = call.arguments as? Bool else { result(false); return }
         self.disable()

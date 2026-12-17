@@ -67,7 +67,18 @@ List<String> visibleFolderIds(
 /// read-only validation boundary has produced the bridge's errors.
 PebbleStoreWriter openWriterForRead(String profileDir) {
   openProfileStoreReadOnly(profileDir).close();
-  return PebbleStoreWriter.open(profileDbPath(profileDir));
+  return PebbleStoreWriter.open(profileDbPath(profileDir), readOnly: true);
+}
+
+/// If opening the second handle fails (including scene cancellation), close the
+/// already-open first one before releasing the native read ticket.
+ProfileQueries openCompanionQueries(String profileDir, PebbleStore first) {
+  try {
+    return ProfileQueries.openReadOnly(profileDir);
+  } catch (_) {
+    first.close();
+    rethrow;
+  }
 }
 
 /// saved_message_page: hasMore from the limit+1 fetch, reader folder
@@ -227,7 +238,7 @@ FtsSearchIndex openExistingSearchIndex(
     if (error == unavailableMessage) rethrow;
     throw unavailableMessage;
   }
-  final index = FtsSearchIndex.open(indexDir);
+  final index = FtsSearchIndex.openExistingReadOnly(indexDir);
   if (index.needsReindex) {
     index.close();
     throw failureMessage;

@@ -1,5 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import 'pebble_secondary.dart';
+import 'draft_list.dart';
 import 'mail_actions.dart';
 import 'pebble_form.dart';
 import 'pebble_tokens.dart';
@@ -12,7 +14,9 @@ class RemoteDraftsPage extends StatefulWidget {
     required this.account,
     required this.actions,
     this.isCurrent,
+    this.fromFolder = false,
   });
+  final bool fromFolder;
   final String directory;
   final AccountSummary account;
   final ProfileMailActions actions;
@@ -187,7 +191,6 @@ class _RemoteDraftsPageState extends State<RemoteDraftsPage> {
   @override
   Widget build(BuildContext context) {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
-    final ink = PebbleColors.text.resolveFrom(context);
     final secondary = PebbleColors.textSecondary.resolveFrom(context);
     final tertiary = PebbleColors.textTertiary.resolveFrom(context);
     final drafts = _current ? _drafts : const <RemoteComposeSummary>[];
@@ -198,7 +201,8 @@ class _RemoteDraftsPageState extends State<RemoteDraftsPage> {
           _request++;
         }
       },
-      child: CupertinoPageScaffold(
+      child: PebbleWorkspacePage(
+        area: PebbleArea.writing,
         navigationBar: CupertinoNavigationBar(
           middle: Text(zh ? '服务器草稿' : 'Server drafts'),
           trailing: CupertinoButton(
@@ -210,34 +214,16 @@ class _RemoteDraftsPageState extends State<RemoteDraftsPage> {
         ),
         child: PebbleFormBody(
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(6, 8, 6, 0),
-              child: Text(
-                _owner.account.email,
-                textDirection: TextDirection.ltr,
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  color: ink,
-                ),
-              ),
+            DraftSource(
+              email: _owner.account.email,
+              server: !widget.fromFolder,
+              onSwitch: widget.fromFolder
+                  ? null
+                  : () => Navigator.maybePop(context),
             ),
-            PebbleFormNote(
-              zh
-                  ? '按页浏览 Gmail / Outlook / IMAP 草稿；列表显示内容预览，恢复时读取完整邮件。邮件源文件最大 64 MiB，单附件最大 25 MiB。'
-                  : 'Browse Gmail / Outlook / IMAP draft previews one page at a time. Recovery reads the complete message. Message source limit: 64 MiB; each attachment: 25 MiB.',
-            ),
-            if (_owner.account.provider == 'imap')
-              PebbleFormNote(
-                zh
-                    ? 'IMAP 需要已同步的草稿文件夹。邮件头过大时无法显示预览，请使用服务器客户端。分页期间文件夹新增或删除邮件时，请刷新列表。'
-                    : 'IMAP requires a synced Drafts folder. Oversized message headers cannot be previewed here; use the provider client. Refresh if messages are added or removed while paging.',
-              ),
             if (!_current)
               PebbleFormStatus(
-                zh
-                    ? '账户或编辑权限已更改，请关闭后重新打开。'
-                    : 'Account or editing access changed. Close and reopen this page.',
+                zh ? '账户或编辑权限已更改，请关闭后重新打开。' : 'Account or editing access changed. Close and reopen this page.',
                 error: true,
               ),
             if (_busy)
@@ -251,9 +237,7 @@ class _RemoteDraftsPageState extends State<RemoteDraftsPage> {
               ),
             if (_failed)
               PebbleFormStatus(
-                zh
-                    ? '草稿操作未完成。请刷新列表，并检查账户权限、草稿文件夹和文件大小；恢复中断时先检查本地草稿，避免重复副本。'
-                    : 'The draft action did not finish. Refresh the list and check account access, the Drafts folder and size limits. After interrupted recovery, check local drafts before creating another copy.',
+                zh ? '草稿操作未完成。请刷新列表，并检查账户权限、草稿文件夹和文件大小；恢复中断时先检查本地草稿，避免重复副本。' : 'The draft action did not finish. Refresh the list and check account access, the Drafts folder and size limits. After interrupted recovery, check local drafts before creating another copy.',
                 error: true,
               ),
             if (_failed && _current && !_busy) ...[
@@ -281,59 +265,13 @@ class _RemoteDraftsPageState extends State<RemoteDraftsPage> {
                   ],
                 ),
               ),
-            if (drafts.isNotEmpty)
-              PebbleFormGroup(
-                children: [
-                  for (final draft in drafts)
-                    CupertinoButton(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                      minimumSize: const Size(0, 52),
-                      alignment: AlignmentDirectional.centerStart,
-                      onPressed: !_current || _busy
-                          ? null
-                          : () => _recover(draft),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  draft.subject.isEmpty
-                                      ? zh
-                                            ? '无主题'
-                                            : 'No subject'
-                                      : draft.subject,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 15, color: ink),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  draft.to.join(', '),
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: secondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Icon(
-                            CupertinoIcons.chevron_forward,
-                            size: 15,
-                            color: tertiary,
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
+            for (final draft in drafts)
+              DraftListRow(
+                key: ValueKey(draft.id),
+                to: draft.to,
+                subject: draft.subject,
+                remote: true,
+                onOpen: !_current || _busy ? null : () => _recover(draft),
               ),
             if (_next != null && !_limited) ...[
               const SizedBox(height: 16),
@@ -346,9 +284,18 @@ class _RemoteDraftsPageState extends State<RemoteDraftsPage> {
             ],
             if (_limited && _next != null)
               PebbleFormNote(
+                zh ? '已达到浏览上限，尚未展示全部草稿。请在服务器客户端查找其余草稿。' : 'Browsing limit reached; more drafts remain. Use the provider client to find the remaining drafts.',
+              ),
+            PebbleFormNote(
+              zh
+                  ? '按页浏览 Gmail / Outlook / IMAP 草稿；列表显示内容预览，恢复时读取完整邮件。邮件源文件最大 64 MiB，单附件最大 25 MiB。'
+                  : 'Browse Gmail / Outlook / IMAP draft previews one page at a time. Recovery reads the complete message. Message source limit: 64 MiB; each attachment: 25 MiB.',
+            ),
+            if (_owner.account.provider == 'imap')
+              PebbleFormNote(
                 zh
-                    ? '已达到浏览上限，尚未展示全部草稿。请在服务器客户端查找其余草稿。'
-                    : 'Browsing limit reached; more drafts remain. Use the provider client to find the remaining drafts.',
+                    ? 'IMAP 需要已同步的草稿文件夹。邮件头过大时无法显示预览，请使用服务器客户端。分页期间文件夹新增或删除邮件时，请刷新列表。'
+                    : 'IMAP requires a synced Drafts folder. Oversized message headers cannot be previewed here; use the provider client. Refresh if messages are added or removed while paging.',
               ),
           ],
         ),

@@ -1,13 +1,14 @@
 // Dart-core facade: same surface as the former flutter_rust_bridge
 // generated API, implemented over lib/src/core.
 
+import '../ios_profile_read.dart';
 import '../../core/platform_services.dart' as core_platform;
 
 Future<String> flutterSourceVersion() async =>
     core_platform.flutterSourceVersion();
 
 Future<String> checkProfileHealth({required String profileDir}) async =>
-    core_platform.checkProfileHealth(profileDir);
+    runProfileRead(profileDir, () => core_platform.checkProfileHealth(profileDir));
 
 Future<ReleaseUpdate> checkFlutterUpdate() async {
   final update = await core_platform.checkFlutterUpdate();

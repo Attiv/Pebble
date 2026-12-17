@@ -18,6 +18,8 @@ extension AccountSummaryMapping on core_models.AccountSummary {
     email: email,
     displayName: displayName,
     provider: provider,
+    needsReconnectAfterRestore: needsReconnectAfterRestore,
+    needsFirstSyncAfterRestore: needsFirstSyncAfterRestore,
     accountLabel: accountLabel,
     color: color,
   );

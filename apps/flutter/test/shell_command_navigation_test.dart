@@ -266,6 +266,8 @@ void main() {
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     await show(tester, width: 390);
     await chord(tester, LogicalKeyboardKey.keyB, shift: true);
+    final category=find.byKey(const ValueKey('settings-chapter-display'));
+    await tester.ensureVisible(category); await tester.tap(category); await tester.pumpAndSettle();
     final entry = find.byKey(const ValueKey('settings-command-palette'));
     await tester.ensureVisible(entry);
     await tester.tap(entry);

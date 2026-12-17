@@ -246,7 +246,7 @@ Future<RemoteDraftPage> gmailRemoteDraftPage(
     final labels = message['labelIds'];
     if (labels is! List || !labels.contains('DRAFT')) invalidRemoteDraft();
     final payload = message['payload'];
-    final subject = _gmailHeader(payload, 'Subject') ?? '';
+    final subject = decodeMailSubject(_gmailHeader(payload, 'Subject') ?? '');
     final toHeader = _gmailHeader(payload, 'To') ?? '';
     final parsed = toHeader.isEmpty
         ? const <EmailAddress>[]

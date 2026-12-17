@@ -1,8 +1,7 @@
 use crate::db::{valid_watch_inventory_id, PushDb, PushPlatform, WATCH_INVENTORY_PAGE_SIZE};
 use crate::dispatch::{PushDispatcher, WakeupSignal};
 use crate::watchers::WatcherSupervisor;
-use base64::engine::general_purpose::STANDARD;
-use base64::Engine;
+#[cfg(test)] use base64::{engine::general_purpose::STANDARD,Engine};
 use bytes::Bytes;
 use http::{header, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
@@ -13,7 +12,8 @@ pub struct ServerState {
     pub db: Arc<PushDb>,
     pub dispatcher: Arc<PushDispatcher>,
     pub supervisor: Arc<WatcherSupervisor>,
-    pub gmail_webhook_token: Option<String>,
+    pub gmail: Option<Arc<crate::gmail_relay::GmailRelay>>,
+    pub beta_isolated: bool,
     pub outlook_webhook_secret: Option<String>,
 }
 
@@ -44,23 +44,6 @@ struct UpsertWatchReq {
     cursor: Option<String>,
     #[serde(default)]
     watch_secret: Option<serde_json::Value>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PubSubEnvelope {
-    message: PubSubMessage,
-}
-
-#[derive(Debug, Deserialize)]
-struct PubSubMessage {
-    data: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GmailPubSubPayload {
-    email_address: String,
-    history_id: serde_json::Value,
 }
 
 #[derive(Debug, Deserialize)]
@@ -169,7 +152,7 @@ pub async fn handle_hyper_request(
     req: Request<hyper::body::Incoming>,
 ) -> Result<Response<Full<Bytes>>, std::convert::Infallible> {
     let (parts, body) = req.into_parts();
-    let collected = match body.collect().await {
+    let collected = match http_body_util::Limited::new(body,256*1024).collect().await {
         Ok(c) => c.to_bytes(),
         Err(e) => {
             return Ok(json_response(
@@ -192,6 +175,20 @@ pub async fn handle_request(state: Arc<ServerState>, req: Request<Bytes>) -> Res
     let method = req.method().clone();
     let path = req.uri().path().to_string();
 
+    if state.beta_isolated && path != "/healthz" {
+        return match (method,path.as_str()) {
+            (Method::GET, "/v1/gmail/oauth/callback") => gmail_browser(&state,&req).await,
+            (Method::POST,"/v1/webhooks/gmail") => handle_gmail_webhook(&state,&req).await,
+            (Method::POST,crate::gmail_beta::PATH) => match &state.gmail {
+                Some(g) => match g.beta_action(&req).await {
+                    Ok(v) => json_response(StatusCode::OK,v),
+                    Err(e) => gmail_error(e),
+                },
+                None => text_response(StatusCode::SERVICE_UNAVAILABLE,"Invite beta is not ready"),
+            },
+            _ => text_response(StatusCode::NOT_FOUND,"Not found"),
+        };
+    }
     match (method, path.as_str()) {
         (Method::GET, "/healthz") => {
             let (devices, watches) = state.db.stats().unwrap_or((0, 0));
@@ -216,6 +213,8 @@ pub async fn handle_request(state: Arc<ServerState>, req: Request<Bytes>) -> Res
             let account_id = &p["/v1/watches/".len()..];
             handle_delete_watch(&state, &req, account_id).await
         }
+        (Method::GET,"/v1/gmail/oauth/callback")=>gmail_browser(&state,&req).await,
+        (Method::POST,p) if p.starts_with("/v1/gmail/connection/")=>gmail_device(&state,&req,&p["/v1/gmail/connection/".len()..]).await,
         (Method::POST, "/v1/webhooks/gmail") => handle_gmail_webhook(&state, &req).await,
         (Method::POST, "/v1/webhooks/outlook") => handle_outlook_webhook(&state, &req).await,
         _ => json_response(
@@ -283,6 +282,7 @@ async fn handle_delete_device(state: &ServerState, req: &Request<Bytes>) -> Resp
         Ok(id) => id,
         Err(resp) => return *resp,
     };
+    if let Some(g)=&state.gmail {for a in state.db.gmail_device_accounts(&device_id){let _=g.remove(&device_id,&a).await;}}
     state.supervisor.stop_device(&device_id).await;
     match state.db.delete_device(&device_id) {
         Ok(_) => json_response(StatusCode::OK, serde_json::json!({ "deleted": true })),
@@ -384,6 +384,7 @@ async fn handle_delete_watch(
         Ok(id) => id,
         Err(resp) => return *resp,
     };
+    if let Some(g)=&state.gmail {let _=g.remove(&device_id,account_id).await;}
     state.supervisor.stop_watch(&device_id, account_id).await;
     match state.db.delete_watch(&device_id, account_id) {
         Ok(deleted) => json_response(StatusCode::OK, serde_json::json!({ "deleted": deleted })),
@@ -394,107 +395,64 @@ async fn handle_delete_watch(
     }
 }
 
-async fn handle_gmail_webhook(state: &ServerState, req: &Request<Bytes>) -> Response<Full<Bytes>> {
-    if let Some(expected_token) = state.gmail_webhook_token.as_deref() {
-        let provided = query_param(req.uri(), "token").or_else(|| {
-            req.headers()
-                .get("x-pebble-webhook-token")
-                .and_then(|v| v.to_str().ok())
-                .map(ToOwned::to_owned)
-        });
-        if provided.as_deref() != Some(expected_token) {
-            return json_response(
-                StatusCode::UNAUTHORIZED,
-                serde_json::json!({ "error": "Invalid Gmail webhook token" }),
-            );
+fn gmail_error(e:crate::gmail_google::ErrKind)->Response<Full<Bytes>>{
+ use crate::gmail_google::ErrKind::*;json_response(match e{Invalid|Gone|RequiredScope=>StatusCode::BAD_REQUEST,Temporary|AccessExpired=>StatusCode::SERVICE_UNAVAILABLE,Reauthorize=>StatusCode::UNAUTHORIZED},serde_json::json!({"error":"Gmail watch request did not complete"}))}
+async fn handle_gmail_webhook(state:&ServerState,req:&Request<Bytes>)->Response<Full<Bytes>>{
+ let Some(g)=&state.gmail else{return text_response(StatusCode::SERVICE_UNAVAILABLE,"Gmail monitoring disabled")};
+ let Some(jwt)=req.headers().get(header::AUTHORIZATION).and_then(|v|v.to_str().ok()).and_then(|s|s.strip_prefix("Bearer ")) else{return text_response(StatusCode::UNAUTHORIZED,"Signed Pub/Sub identity required")};
+ match g.webhook(jwt,req.body()).await{Ok(())=>text_response(StatusCode::NO_CONTENT,""),Err(crate::gmail_google::ErrKind::Invalid)=>text_response(StatusCode::FORBIDDEN,"Unverified notification"),Err(e)=>gmail_error(e)}}
+async fn gmail_browser(state:&ServerState,req:&Request<Bytes>)->Response<Full<Bytes>>{
+ let Some(g)=&state.gmail else{return text_response(StatusCode::SERVICE_UNAVAILABLE,"Gmail monitoring disabled")};
+ use crate::gmail_relay::BrowserError;
+ let q=req.uri();
+ let outcome=match (query_param(q,"state"),query_param(q,"code"),query_param(q,"error")) {
+    (Some(s),None,Some(_)) => Err(g.declined(&s).await),
+    (Some(s),Some(c),None) => g.callback(&s,&c).await,
+    _ => Err(BrowserError::InvalidState),
+ };
+ let common="请回到发起授权的 Pebble 邮箱重试。浏览器地址和确认码都不要分享。";
+ let (status,title,detail)=match outcome{
+ Ok(pin)=>(StatusCode::OK,"回到 Pebble 完成连接",format!("Google 授权已确认，锁屏提醒还没连接。只在刚才发起授权的 Pebble 邮箱里输入：<strong>{pin}</strong>。不要把它发给其他人。")),
+ Err(e)=>{
+    if state.beta_isolated && e!=BrowserError::InvalidState {
+        if let BrowserError::Profile(failure)=e {
+            tracing::warn!(stage=e.stage(), reason=failure.reason(), "Gmail beta OAuth callback not completed");
+        } else {
+            tracing::warn!(stage=e.stage(), "Gmail beta OAuth callback not completed");
         }
     }
-
-    let envelope: PubSubEnvelope = match serde_json::from_slice(req.body()) {
-        Ok(e) => e,
-        Err(e) => {
-            return json_response(
-                StatusCode::BAD_REQUEST,
-                serde_json::json!({ "error": format!("Invalid Pub/Sub envelope: {e}") }),
-            );
-        }
+    let why=match e {
+        BrowserError::InvalidState=>"授权页面已过期、已使用或不是这次发起的连接。",
+        BrowserError::Denied=>"Google 没有授予这次权限。",
+        BrowserError::TokenExchange=>"Google 没有完成这次令牌交换。",
+        BrowserError::RequiredAccess=>"Google 返回的权限与试用所需的权限不符。",
+        BrowserError::MissingOfflineGrant=>"Google 没提供锁屏提醒所需的离线授权。",
+        BrowserError::Profile(failure)=>match failure {
+            crate::gmail_google::ProfileFailure::ApiDisabled=>"试用项目的 Gmail API 尚未启用；不需要再输入邀请码。",
+            crate::gmail_google::ProfileFailure::ScopeRejected=>"Google 拒绝了试用所需的邮件元数据权限。",
+            crate::gmail_google::ProfileFailure::Permission=>"Google 不允许试用服务读取此账户的 Gmail 身份。",
+            crate::gmail_google::ProfileFailure::AuthExpired=>"Google 的短期授权未能用于读取邮箱身份。",
+            crate::gmail_google::ProfileFailure::RequestRejected=>"Google 拒绝了读取邮箱身份的请求。",
+            crate::gmail_google::ProfileFailure::MissingMailbox | crate::gmail_google::ProfileFailure::Malformed=>"Google 没有返回有效的 Gmail 身份。",
+            _=>"暂时没从 Google 取得邮箱身份。",
+        },
+        BrowserError::WrongMailbox=>"Google 所选邮箱与 Pebble 当前邮箱不一致。",
     };
-    let decoded = match STANDARD.decode(envelope.message.data.trim().as_bytes()) {
-        Ok(b) => b,
-        Err(e) => {
-            return json_response(
-                StatusCode::BAD_REQUEST,
-                serde_json::json!({ "error": format!("Invalid Pub/Sub base64 data: {e}") }),
-            );
-        }
-    };
-    let payload: GmailPubSubPayload = match serde_json::from_slice(&decoded) {
-        Ok(p) => p,
-        Err(e) => {
-            return json_response(
-                StatusCode::BAD_REQUEST,
-                serde_json::json!({ "error": format!("Invalid Gmail payload JSON: {e}") }),
-            );
-        }
-    };
-    let history_id = match &payload.history_id {
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Number(n) => n.to_string(),
-        _ => String::new(),
-    };
-
-    let targets = match state
-        .db
-        .find_targets_by_provider_email("gmail", &payload.email_address)
-    {
-        Ok(t) => t,
-        Err(e) => {
-            return json_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                serde_json::json!({ "error": e }),
-            );
-        }
-    };
-
-    let mut dispatched = 0u32;
-    for target in targets {
-        if !history_id.is_empty() {
-            if let (Some(prev), Ok(next_num)) = (
-                target
-                    .watch
-                    .cursor_state
-                    .as_deref()
-                    .and_then(|s| s.parse::<u64>().ok()),
-                history_id.parse::<u64>(),
-            ) {
-                if next_num <= prev {
-                    continue;
-                }
-            }
-            let _ = state.db.update_watch_cursor(
-                &target.device.device_id,
-                &target.watch.account_id,
-                &history_id,
-            );
-        }
-        let signal = WakeupSignal {
-            account_id: target.watch.account_id.clone(),
-            provider: "gmail".to_string(),
-            cursor: (!history_id.is_empty()).then(|| history_id.clone()),
-        };
-        let _ = state
-            .dispatcher
-            .dispatch(&state.db, &target.device, &signal)
-            .await;
-        dispatched += 1;
-    }
-
-    json_response(
-        StatusCode::OK,
-        serde_json::json!({ "ok": true, "dispatched": dispatched }),
-    )
-}
-
+    (StatusCode::BAD_REQUEST,"Gmail 锁屏提醒尚未连接",format!("{why}{common}"))
+ }};
+ Response::builder().status(status).header(header::CONTENT_TYPE,"text/html;charset=utf-8").header(header::CACHE_CONTROL,"no-store").header("referrer-policy","no-referrer").header("content-security-policy","default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'").body(Full::new(Bytes::from(format!("<!doctype html><html lang=zh><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Pebble</title><main><h1>{title}</h1><p>{detail}</p></main></html>")))).unwrap()}
+async fn gmail_device(state:&ServerState,req:&Request<Bytes>,command:&str)->Response<Full<Bytes>>{
+ let d=match authenticate_request(state,req){Ok(v)=>v,Err(e)=>return *e};
+ let Some(g)=&state.gmail else{return text_response(StatusCode::SERVICE_UNAVAILABLE,"Gmail monitoring disabled")};
+ let Ok(v)=serde_json::from_slice::<serde_json::Value>(req.body())else{return text_response(StatusCode::BAD_REQUEST,"Invalid request")};
+ let Some(a)=v["account_id"].as_str().filter(|a|valid_watch_inventory_id(a))else{return text_response(StatusCode::BAD_REQUEST,"Invalid mailbox")};
+ let outcome=match command{
+ "status"=>Ok(serde_json::json!({"enabled":state.db.gmail_email(&d,a).is_some_and(|mail|g.google.cfg.permits_mailbox(&d,a,&mail)) && state.db.gmail_enabled(&d,a)})),
+ "start"=>g.start(&d,a,v["address"].as_str()).await.map(|(flow,url)|serde_json::json!({"flow":flow,"url":url})),
+ "finish"=>g.finish(&d,a,v["flow"].as_str().unwrap_or(""),v["code"].as_str().unwrap_or("")).await.map(|()|serde_json::json!({"enabled":true})),
+ "remove"=>g.remove(&d,a).await.map(|()|serde_json::json!({"enabled":false})),
+ _=>Err(crate::gmail_google::ErrKind::Invalid)};
+ match outcome{Ok(v)=>{let mut r=json_response(StatusCode::OK,v);r.headers_mut().insert(header::CACHE_CONTROL,http::HeaderValue::from_static("no-store"));r},Err(e)=>gmail_error(e)}}
 async fn handle_outlook_webhook(
     state: &ServerState,
     req: &Request<Bytes>,
@@ -536,6 +494,7 @@ async fn handle_outlook_webhook(
         if let Ok(targets) = state.db.find_targets_by_provider_email("outlook", email) {
             for target in targets {
                 let signal = WakeupSignal {
+                            gmail_preview_id: None,
                     account_id: target.watch.account_id.clone(),
                     provider: "outlook".to_string(),
                     cursor: item.resource.clone(),
@@ -576,7 +535,8 @@ mod tests {
             db,
             dispatcher,
             supervisor,
-            gmail_webhook_token: Some("secret-pubsub-token".to_string()),
+            gmail: None,
+            beta_isolated: false,
             outlook_webhook_secret: Some("graph-client-state".to_string()),
         })
     }
@@ -805,56 +765,10 @@ mod tests {
         .await;
         assert_eq!(watch_resp.status(), StatusCode::OK);
 
-        // 4. Gmail Pub/Sub webhook rejects wrong token and accepts valid newer historyId
-        let encoded = STANDARD.encode(
-            serde_json::json!({ "emailAddress": "user@gmail.com", "historyId": "105" }).to_string(),
-        );
-        let unauth_hook = handle_request(
-            Arc::clone(&state),
-            json_req(
-                Method::POST,
-                "/v1/webhooks/gmail?token=wrong",
-                None,
-                serde_json::json!({ "message": { "data": encoded } }),
-            ),
-        )
-        .await;
-        assert_eq!(unauth_hook.status(), StatusCode::UNAUTHORIZED);
-
-        let ok_hook = handle_request(
-            Arc::clone(&state),
-            json_req(
-                Method::POST,
-                "/v1/webhooks/gmail?token=secret-pubsub-token",
-                None,
-                serde_json::json!({ "message": { "data": encoded } }),
-            ),
-        )
-        .await;
-        assert_eq!(ok_hook.status(), StatusCode::OK);
-        let hook_body: serde_json::Value =
-            serde_json::from_slice(&ok_hook.into_body().collect().await.unwrap().to_bytes())
-                .unwrap();
-        assert_eq!(hook_body["dispatched"], 1);
-
-        // Stale/duplicate historyId 104 must NOT re-dispatch
-        let stale_encoded = STANDARD.encode(
-            serde_json::json!({ "emailAddress": "user@gmail.com", "historyId": "104" }).to_string(),
-        );
-        let stale_hook = handle_request(
-            Arc::clone(&state),
-            json_req(
-                Method::POST,
-                "/v1/webhooks/gmail?token=secret-pubsub-token",
-                None,
-                serde_json::json!({ "message": { "data": stale_encoded } }),
-            ),
-        )
-        .await;
-        let stale_body: serde_json::Value =
-            serde_json::from_slice(&stale_hook.into_body().collect().await.unwrap().to_bytes())
-                .unwrap();
-        assert_eq!(stale_body["dispatched"], 0);
+        // A device claiming an address is NOT a Google grant. No configured
+        // verifier: credentials in the query string never authorize a delivery.
+        let denied=handle_request(state.clone(),json_req(Method::POST,"/v1/webhooks/gmail?token=legacy",None,serde_json::json!({}))).await;
+        assert_eq!(denied.status(),StatusCode::SERVICE_UNAVAILABLE);
 
         // 5. Cascade wipe on DELETE /v1/devices/me (App Store 5.1.1(v))
         let del = handle_request(
@@ -888,6 +802,7 @@ mod tests {
     #[test]
     fn apns_and_fcm_payloads_preserve_privacy_and_background_wakeup_semantics() {
         let signal = WakeupSignal {
+                            gmail_preview_id: None,
             account_id: "acc-1".to_string(),
             provider: "imap".to_string(),
             cursor: Some("77".to_string()),

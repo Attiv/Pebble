@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
+import 'pebble_secondary.dart';
 import 'calendar_handoff.dart';
 import 'mail_actions.dart';
 import 'profile_accounts.dart';
@@ -295,7 +296,8 @@ class _MeetingInvitationPageState extends State<MeetingInvitationPage> {
       final ink = CupertinoColors.label.resolveFrom(context);
       return PopScope(
         canPop: !_busy,
-        child: CupertinoPageScaffold(
+        child: PebbleWorkspacePage(
+      area: PebbleArea.mail,
           navigationBar: CupertinoNavigationBar(
             middle: Text(_zh ? '会议邀请' : 'Meeting invitation'),
           ),
@@ -308,6 +310,7 @@ class _MeetingInvitationPageState extends State<MeetingInvitationPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+              const PebbleRouteIntro('先核对时间、参与者与邀请信息。', 'Review the time, participants and invitation details.', inset: false),
                       if (!current)
                         Text(
                           _zh ? '原邮件或编辑会话已不可用，请返回后重新打开。' : 'The original message or editing session is unavailable. Go back and reopen.',
@@ -351,9 +354,9 @@ class _MeetingInvitationPageState extends State<MeetingInvitationPage> {
                               textDirection: TextDirection.ltr,
                             ),
                           const SizedBox(height: 16),
-                          CupertinoButton.filled(
+                          pebblePrimaryButton(
+                            context,
                             key: const ValueKey('open-calendar-invitation'),
-                            foregroundColor: const Color(0xff1e1e1e),
                             onPressed: _busy || invitation.cancelled
                                 ? null
                                 : _openCalendar,

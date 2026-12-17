@@ -8,7 +8,6 @@ pub struct PushServerConfig {
     pub master_key_hex: String,
     pub apns: Option<ApnsConfig>,
     pub fcm: Option<FcmConfig>,
-    pub gmail_webhook_token: Option<String>,
     pub outlook_webhook_secret: Option<String>,
 }
 
@@ -63,7 +62,6 @@ impl PushServerConfig {
             master_key_hex,
             apns,
             fcm,
-            gmail_webhook_token: non_empty_env("GMAIL_WEBHOOK_TOKEN"),
             outlook_webhook_secret: non_empty_env("OUTLOOK_WEBHOOK_SECRET"),
         })
     }

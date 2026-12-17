@@ -18,6 +18,7 @@
 // ranking is FTS5 bm25 instead of Tantivy's.
 import 'dart:convert';
 import 'dart:io';
+import 'ios_read_guard.dart';
 
 import 'package:sqlite3/sqlite3.dart';
 
@@ -216,6 +217,14 @@ class FtsSearchIndex {
   /// [indexDir]. A directory without an FTS database — a fresh
   /// profile or a leftover Tantivy index — reports
   /// [needsReindex] so the caller rebuilds from the store.
+  static FtsSearchIndex openExistingReadOnly(String indexDir) {
+    final db = sqlite3.open(dbPathFor(indexDir), mode: OpenMode.readOnly);
+    try {
+      IosSqliteReadPermit.current?.install(db);
+      return FtsSearchIndex._(db, db.userVersion != searchIndexVersion);
+    } catch (_) {db.dispose(); rethrow;}
+  }
+
   static FtsSearchIndex open(String indexDir) {
     final dir = Directory(indexDir);
     if (!dir.existsSync()) {

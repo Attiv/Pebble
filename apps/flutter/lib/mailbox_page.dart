@@ -6,15 +6,19 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 
+import 'pebble_secondary.dart';
+import 'drafts_page.dart';
 import 'rust_api.dart';
 import 'mail_threads_page.dart';
 import 'trash_cleanup_page.dart';
 import 'mail_actions.dart';
 import 'profile_editing_consent.dart';
+import 'profile_accounts.dart' show FirstIosProfileRequired;
 import 'account_colors.dart';
 import 'shell_commands.dart';
 import 'shortcut_bindings.dart';
 import 'pebble_swipe_actions.dart';
+import 'pebble_touch.dart';
 import 'pebble_tokens.dart';
 import 'pebble_toast.dart';
 
@@ -67,6 +71,7 @@ class MailboxPage extends StatefulWidget {
     this.onDrafts,
     this.syncing = false,
     this.syncSucceeded,
+    this.gmailReconnect=false,
     this.syncProgress,
     this.profileDirectory,
     this.actions,
@@ -104,6 +109,7 @@ class MailboxPage extends StatefulWidget {
   final VoidCallback? onDrafts;
   final bool syncing;
   final bool? syncSucceeded;
+  final bool gmailReconnect;
   final MailboxSyncEvent? syncProgress;
   final String? profileDirectory;
   final ProfileMailActions? actions;
@@ -116,7 +122,7 @@ class MailboxPage extends StatefulWidget {
   State<MailboxPage> createState() => _MailboxPageState();
 }
 
-class _MailboxPageState extends State<MailboxPage> {
+class _MailboxPageState extends State<MailboxPage> with WidgetsBindingObserver {
   final _keyboardFocus = FocusNode(debugLabel: 'Mailbox messages');
   final _searchFieldController = TextEditingController();
   final _searchFieldFocus = FocusNode(debugLabel: 'Inbox search');
@@ -128,6 +134,28 @@ class _MailboxPageState extends State<MailboxPage> {
   var _keyboardGeneration = 0;
   var _keyboardActive = false;
   var _openingMessage = false;
+  bool _creatingFirstProfile = false;
+  bool _setupFailed = false;
+
+  Future<void> _createFirstProfile(FirstIosProfileRequired setup) async {
+    if (_creatingFirstProfile) return;
+    setState(() {
+      _creatingFirstProfile = true;
+      _setupFailed = false;
+    });
+    try {
+      await setup.create();
+      if (mounted) widget.onReload();
+    } catch (_) {
+      if (mounted) {
+        setState(() => _setupFailed = true);
+        widget.onReload(); // Reflect races, e.g. a now-present existing profile.
+      }
+    } finally {
+      if (mounted) setState(() => _creatingFirstProfile = false);
+    }
+  }
+
   ValueNotifier<bool>? _threadCurrent;
   ValueNotifier<bool>? _trashCurrent;
   var _openingThreads = false;
@@ -168,10 +196,12 @@ class _MailboxPageState extends State<MailboxPage> {
   }
 
   /// 列表项：分组头与邮件行交替，按邮件日期切段（2026-12-08 新增）。
+  bool get _sentView => Platform.isMacOS && widget.view == MailboxView.folders &&
+      _folders.any((f) => f.id == widget.selectedFolderId && f.role == 'sent');
   List<Object> _groupedItems() {
     final counts = <int, int>{};
     for (final message in _messages) {
-      if (message.isRead) continue;
+      if (_sentView || message.isRead) continue;
       final bucket = _dateBucket(message.dateSeconds.toInt());
       counts[bucket] = (counts[bucket] ?? 0) + 1;
     }
@@ -199,7 +229,15 @@ class _MailboxPageState extends State<MailboxPage> {
       TickerMode.valuesOf(context).enabled &&
       desktopShortcutContextAllowed(context);
 
-  void _openMessage(MessagePreview message, int request) {
+  // Authorizing and recovering can notify the shell and refresh the list.
+  // A different mailbox must invalidate the handoff; a refresh must not.
+  int _draftScope = 0;
+
+  bool get _draftView => widget.view == MailboxView.folders &&
+      _folders.any((f) => f.accountId == widget.selectedAccountId &&
+          f.id == widget.selectedFolderId && f.role == 'drafts');
+
+  Future<void> _openMessage(MessagePreview message, int request) async {
     if (!mounted ||
         request != _request ||
         _openingMessage ||
@@ -211,6 +249,35 @@ class _MailboxPageState extends State<MailboxPage> {
     _openingMessage = true;
     setState(() => _keyboardMessageId = message.id);
     try {
+      final directory = widget.profileDirectory;
+      final owner = widget.actions;
+      if (_draftView && directory != null && owner != null) {
+        final account = widget.accounts.data?.where((a) => a.id == message.accountId).firstOrNull;
+        if (account == null || account.id != widget.selectedAccountId) return;
+        final folder = widget.selectedFolderId;
+        final scope = _draftScope;
+        bool current() => mounted && scope == _draftScope && widget.actions == owner &&
+            widget.accounts.data?.any((a) => a.id == account.id) == true &&
+            widget.profileDirectory == directory && widget.selectedAccountId == account.id &&
+            widget.selectedFolderId == folder && _draftView;
+        try {
+          final handled = await resumeFolderDraft(context:context, directory:directory,
+            account:account,message:message,actions:owner,isCurrent:current);
+          if (!current()) return;
+          if (handled) {
+            await _reloadMailbox(background:true);
+            return;
+          }
+        } catch (_) {
+          if (!mounted || !current()) return;
+          final zh = widget.locale.languageCode == 'zh';
+          await showCupertinoDialog<void>(context:context,builder:(dialog)=>CupertinoAlertDialog(
+            title:Text(zh?'无法打开草稿':'Draft unavailable'),
+            content:Text(zh?'请检查资料库权限并刷新草稿箱。':'Check library access and refresh Drafts.'),
+            actions:[CupertinoDialogAction(onPressed:()=>Navigator.pop(dialog),child:Text(zh?'关闭':'Close'))]));
+          return;
+        }
+      }
       final openInList = desktopCommandsSupported
           ? widget.onOpenMessageInList
           : null;
@@ -322,6 +389,7 @@ class _MailboxPageState extends State<MailboxPage> {
   @override
   void initState() {
     super.initState();
+    if (Platform.isIOS) WidgetsBinding.instance.addObserver(this);
     _searchFieldFocus.addListener(() {
       if (mounted) {
         setState(() => _searchFieldFocused = _searchFieldFocus.hasFocus);
@@ -379,6 +447,7 @@ class _MailboxPageState extends State<MailboxPage> {
         (widget.accounts != oldWidget.accounts &&
             widget.accounts.connectionState == ConnectionState.done &&
             widget.accounts.data != oldWidget.accounts.data);
+    if (identityChanged || widget.actions != oldWidget.actions) _draftScope++;
     if (identityChanged) {
       _reloadMailbox();
       _selected.clear();
@@ -478,7 +547,15 @@ class _MailboxPageState extends State<MailboxPage> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (Platform.isIOS && state==AppLifecycleState.resumed && mounted) {
+      unawaited(_loadUnreadCounts(_request));
+    }
+  }
+
+  @override
   void dispose() {
+    if (Platform.isIOS) WidgetsBinding.instance.removeObserver(this);
     _keyboardGeneration++;
     _keyboardFocus.dispose();
     _searchFieldController.dispose();
@@ -662,24 +739,17 @@ class _MailboxPageState extends State<MailboxPage> {
         padding: EdgeInsets.zero,
         onPressed: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
-            color: selected
-                ? PebbleColors.sidebarActive.resolveFrom(context)
-                : PebbleColors.card.resolveFrom(context),
-            border: Border.all(
-              color: selected
-                  ? PebbleColors.accent.withValues(alpha: 0.55)
-                  : PebbleColors.border.resolveFrom(context),
-            ),
-            borderRadius: BorderRadius.circular(PebbleRadius.xxl),
+            color: selected ? PebbleColors.sidebarActive.resolveFrom(context) : PebbleColors.sunken.resolveFrom(context),
+            borderRadius: BorderRadius.circular(PebbleRadius.control),
           ),
           child: Row(
             children: [
               Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(color: PebbleTouch.ink(color, CupertinoColors.white), shape: BoxShape.circle),
                 alignment: Alignment.center,
                 child: initial == null
                     ? const Icon(
@@ -703,6 +773,7 @@ class _MailboxPageState extends State<MailboxPage> {
                   children: [
                     Text(
                       title,
+                      key: selected && initial == null ? const ValueKey('selected-mailbox') : null,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -809,21 +880,28 @@ class _MailboxPageState extends State<MailboxPage> {
     required String label,
     required VoidCallback? onPressed,
     bool active = false,
+    bool showLabel = false,
   }) {
     final foreground = active
         ? PebbleColors.accent
         : PebbleColors.text.resolveFrom(context);
     return Semantics(
       button: true,
-      label: label,
+      label: showLabel ? null : label,
       child: CupertinoButton(
         key: key,
         padding: const EdgeInsets.all(8),
-        minimumSize: const Size(36, 36),
-        borderRadius: BorderRadius.circular(PebbleRadius.md),
+        minimumSize: Size.square(PebbleTouch.enabled ? PebbleTouch.target : 36),
+        borderRadius: BorderRadius.circular(PebbleRadius.control),
         color: active ? PebbleColors.accent.withValues(alpha: 0.16) : null,
         onPressed: onPressed,
-        child: Icon(icon, size: 20, color: foreground),
+        child: showLabel
+            ? Row(mainAxisSize:MainAxisSize.min,children:[
+                Icon(icon,size:18,color:foreground),
+                const SizedBox(width:5),
+                Text(label,style:TextStyle(fontSize:14,fontWeight:FontWeight.w500,color:foreground)),
+              ])
+            : Icon(icon, size: 20, color: foreground),
       ),
     );
   }
@@ -912,6 +990,7 @@ class _MailboxPageState extends State<MailboxPage> {
     );
     bool current() =>
         mounted &&
+        identical(widget.actions, actions) &&
         widget.profileDirectory == directory &&
         widget.selectedAccountId == accountId &&
         widget.selectedFolderId == folderId &&
@@ -927,6 +1006,9 @@ class _MailboxPageState extends State<MailboxPage> {
         actions: actions,
         directory: directory,
         isCurrent: current,
+        onUnavailable: () => setState(() => _batchStatus = zh
+            ? '未获得编辑权限，没有更改邮件。请在设置中允许编辑后重试。'
+            : 'Editing permission was not available. No mail was changed. Allow editing in Settings and retry.'),
       )) {
         return;
       }
@@ -978,11 +1060,11 @@ class _MailboxPageState extends State<MailboxPage> {
               allRead
                   ? (accountId == null
                         ? (zh
-                              ? '会处理全部账户，不仅是当前已加载页面。'
-                              : 'Processes all accounts, not only the loaded page.')
+                              ? '会处理所有账户中已同步到本机的未读邮件，不限当前页。草稿、垃圾邮件、废纸篓和非邮件文件夹不会更改。'
+                              : 'Includes locally synced unread mail across all accounts, not just this page. Excludes drafts, spam, trash, and non-mail folders.')
                         : (zh
-                              ? '会处理此账户的全部未读邮件，不仅是当前文件夹或已加载页面。'
-                              : 'Processes all unread mail in this account, not only this folder or loaded page.'))
+                              ? '仅处理此账户中已同步到本机的未读邮件，不限当前文件夹。草稿、垃圾邮件、废纸篓和非邮件文件夹不会更改。'
+                              : 'Includes locally synced unread mail in this account, not just this folder. Excludes drafts, spam, trash, and non-mail folders.'))
                   : (zh
                         ? '垃圾箱中的邮件将永久删除，其他邮件会移至垃圾箱。连接失败的更改会保存并重试。'
                         : 'Mail already in Trash will be deleted permanently; other mail moves to Trash. Connection failures are saved for retry.'),
@@ -1003,6 +1085,9 @@ class _MailboxPageState extends State<MailboxPage> {
         if (allow != true || !current() || !allRead && request != _request) {
           return;
         }
+      }
+      if (allRead && current()) {
+        setState(() => _batchStatus = zh ? '正在标为已读…' : 'Marking messages as read…');
       }
       final result = allRead
           ? await actions.markAllRead(
@@ -1028,8 +1113,16 @@ class _MailboxPageState extends State<MailboxPage> {
       if (current()) {
         setState(() {
           _selected.clear();
-          _batchStatus =
-              '${zh ? '已完成' : 'Completed'} ${result.completed.length} · ${zh ? '等待重试' : 'Queued'} ${result.queued.length} · ${zh ? '未完成' : 'Failed'} ${result.failed.length}';
+          final done = result.completed.length, queued = result.queued.length, failed = result.failed.length;
+          _batchStatus = !allRead
+              ? '${zh ? '已完成' : 'Completed'} $done · ${zh ? '等待重试' : 'Queued'} $queued · ${zh ? '未完成' : 'Failed'} $failed'
+              : done + queued + failed == 0
+                  ? (zh ? '这个范围内没有待标记的未读邮件。' : 'No unread messages in this scope.')
+                  : [
+                      zh ? '已标为已读 $done 封' : 'Marked $done as read',
+                      if (queued > 0) zh ? '$queued 封等待邮箱服务器确认，恢复连接后重试' : '$queued awaiting the mail server; will retry',
+                      if (failed > 0) zh ? '$failed 封未更改，请同步邮箱后重试' : '$failed unchanged; sync the mailbox and retry',
+                    ].join(' · ');
         });
         await _reloadMailbox();
       }
@@ -1277,7 +1370,7 @@ class _MailboxPageState extends State<MailboxPage> {
         return ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 600),
           child: CupertinoActionSheet(
-            title: Text(chinese ? '邮件视图' : 'Mail views'),
+            title: PebbleEditorHeading(chinese ? '邮件视图' : 'Mail views',icon:CupertinoIcons.folder),
             actions: [
               CupertinoActionSheetAction(
                 isDefaultAction:
@@ -1318,7 +1411,7 @@ class _MailboxPageState extends State<MailboxPage> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(folder.name),
-                      ?_unreadBadge(_unreadCounts?.folders[folder.id]),
+                      ?_unreadBadge(Platform.isMacOS && folder.role == 'sent' ? null : _unreadCounts?.folders[folder.id]),
                     ],
                   ),
                 ),
@@ -1349,6 +1442,8 @@ class _MailboxPageState extends State<MailboxPage> {
       _ => null,
     };
     final accounts = widget.accounts;
+    final setup = accounts.error is FirstIosProfileRequired
+        ? accounts.error as FirstIosProfileRequired : null;
     final loading =
         accounts.connectionState != ConnectionState.done && !accounts.hasData;
     final available = accounts.data ?? const <AccountSummary>[];
@@ -1371,6 +1466,18 @@ class _MailboxPageState extends State<MailboxPage> {
     final selected = available
         .where((account) => account.id == widget.selectedAccountId)
         .firstOrNull;
+    final restoredScope = selected == null ? available : [selected];
+    final restoredNeedsLogin = widget.view == MailboxView.folders &&
+        restoredScope.any((account) => account.needsReconnectAfterRestore);
+    final restoredNeedsSync = widget.view == MailboxView.folders &&
+        restoredScope.any((account) => account.needsFirstSyncAfterRestore && !account.needsReconnectAfterRestore);
+    final restoreHint = restoredNeedsLogin && restoredNeedsSync
+        ? (chinese ? '设置备份不含邮件。选择已连接的邮箱同步；未恢复凭据的邮箱，请到「设置 → 账户名称与标签」重新连接原邮箱。' : 'Settings backups contain no mail. Select a connected mailbox and sync it. For accounts without credentials, reconnect the original mailbox in Settings → Account names and labels.')
+        : restoredNeedsLogin
+        ? (chinese ? '此设置备份不含邮件。请到「设置 → 账户名称与标签」重新连接原邮箱，然后选择该邮箱同步。' : 'This settings backup contains no mail. Reconnect the original mailbox in Settings → Account names and labels, then select it and sync.')
+        : restoredNeedsSync
+        ? (chinese ? '账户设置已恢复，但本机还没有邮件。选择邮箱并同步，即可下载服务器邮件。' : 'Account settings were restored, but no mail is cached here yet. Select a mailbox and sync to download messages from the server.')
+        : null;
     final folder = _folders
         .where((folder) => folder.id == widget.selectedFolderId)
         .firstOrNull;
@@ -1430,6 +1537,7 @@ class _MailboxPageState extends State<MailboxPage> {
                             controller: _searchFieldController,
                             focusNode: _searchFieldFocus,
                             placeholder: chinese ? '搜索邮件' : 'Search mail',
+                            placeholderStyle: TextStyle(color: PebbleColors.textSecondary.resolveFrom(context),fontSize: PebbleTouch.enabled?16:PebbleType.body),
                             prefix: Padding(
                               padding: const EdgeInsets.only(left: 10),
                               child: Icon(
@@ -1444,18 +1552,18 @@ class _MailboxPageState extends State<MailboxPage> {
                               horizontal: 12,
                               vertical: 11,
                             ),
-                            style: const TextStyle(fontSize: PebbleType.body),
+                            style: TextStyle(fontSize: PebbleTouch.enabled ? 16 : PebbleType.body),
                             decoration: BoxDecoration(
-                              color: PebbleColors.hover.resolveFrom(context),
+                              color: PebbleColors.sunken.resolveFrom(context),
                               border: Border.all(
                                 color: _searchFieldFocused
                                     ? PebbleColors.accent.withValues(
                                         alpha: 0.46,
                                       )
-                                    : PebbleColors.hover.resolveFrom(context),
+                                    : const Color(0x00000000),
                               ),
                               borderRadius: BorderRadius.circular(
-                                PebbleRadius.md,
+                                PebbleRadius.control,
                               ),
                             ),
                             onSubmitted: (value) {
@@ -1482,8 +1590,11 @@ class _MailboxPageState extends State<MailboxPage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Row(
+                                Wrap(
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  alignment: WrapAlignment.spaceBetween,
                                   children: [
+                                    Wrap(crossAxisAlignment:WrapCrossAlignment.center,spacing:4,children:[
                                     if (widget.view == MailboxView.folders &&
                                         widget.profileDirectory != null &&
                                         widget.onOpenThreadMessage != null)
@@ -1504,19 +1615,21 @@ class _MailboxPageState extends State<MailboxPage> {
                                       ),
                                     if (widget.onCompose != null)
                                       _toolbarIcon(
+                                        showLabel: constraints.maxWidth > 370,
                                         icon: CupertinoIcons.square_pencil,
                                         label: chinese ? '写邮件' : 'Compose',
                                         onPressed: widget.onCompose,
                                       ),
                                     if (widget.onDrafts != null)
                                       _toolbarIcon(
+                                        showLabel:true,
                                         icon: CupertinoIcons.doc_text,
                                         label: chinese ? '草稿' : 'Drafts',
                                         onPressed: widget.onDrafts,
                                       ),
-                                    const Spacer(),
+                                    ]),
                                     if (widget.profileDirectory != null &&
-                                        widget.actions != null) ...[
+                                        widget.actions != null) Wrap(children:[
                                       _toolbarIcon(
                                         key: const ValueKey(
                                           'select-mail-messages',
@@ -1546,7 +1659,7 @@ class _MailboxPageState extends State<MailboxPage> {
                                             ? null
                                             : () => _batch(allRead: true),
                                       ),
-                                    ],
+                                    ]),
                                   ],
                                 ),
                                 if ((_selecting ||
@@ -1649,26 +1762,10 @@ class _MailboxPageState extends State<MailboxPage> {
                       if (showAccountSection)
                         SliverToBoxAdapter(
                           child: Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 2),
+                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Padding(
-                                  padding: const EdgeInsets.only(
-                                    left: 2,
-                                    bottom: 8,
-                                  ),
-                                  child: Text(
-                                    chinese ? '现有账户' : 'Existing accounts',
-                                    style: TextStyle(
-                                      fontSize: PebbleType.caption,
-                                      fontWeight: FontWeight.w600,
-                                      letterSpacing: 0.6,
-                                      color: PebbleColors.textSecondary
-                                          .resolveFrom(context),
-                                    ),
-                                  ),
-                                ),
                                 LayoutBuilder(
                                   builder: (context, constraints) {
                                     final tiles = <Widget>[
@@ -1723,7 +1820,20 @@ class _MailboxPageState extends State<MailboxPage> {
                                           ),
                                         ),
                                     ];
-                                    if (constraints.maxWidth < 600) {
+                                    if (PebbleTouch.enabled && !largeText && constraints.maxWidth < 600 && tiles.length > 4) {
+                                      final width = (constraints.maxWidth * .56).clamp(164.0, 225.0).toDouble();
+                                      return SingleChildScrollView(
+                                        key: const PageStorageKey('phone-mailboxes-strip'),
+                                        scrollDirection: Axis.horizontal,
+                                        child: Row(children: [
+                                          for (final (i, tile) in tiles.indexed) ...[
+                                            if (i > 0) const SizedBox(width: 8),
+                                            SizedBox(width: width, child: tile),
+                                          ],
+                                        ]),
+                                      );
+                                    }
+                                    if (largeText || constraints.maxWidth < 310 || (!PebbleTouch.enabled && constraints.maxWidth < 600)) {
                                       return Column(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.stretch,
@@ -1761,22 +1871,22 @@ class _MailboxPageState extends State<MailboxPage> {
                         ),
                       SliverToBoxAdapter(
                         child: Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
+                              if (!showAccountSection || selected != null)
                               Text(
                                 selected?.email ?? allMailboxes,
                                 key: const ValueKey('selected-mailbox'),
                                 style: TextStyle(
-                                  fontSize: PebbleType.title,
-                                  fontWeight: FontWeight.w600,
-                                  color: PebbleColors.text.resolveFrom(context),
+                                  fontSize: PebbleType.snippet,
+                                  fontWeight: FontWeight.w500,
+                                  color: PebbleColors.textSecondary.resolveFrom(context),
                                 ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              const SizedBox(height: 6),
                               Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
@@ -1875,13 +1985,15 @@ class _MailboxPageState extends State<MailboxPage> {
                                       child: Text(progressText),
                                     ),
                                   ),
-                                if (widget.syncSucceeded != null)
+                                if (widget.syncSucceeded != null || widget.gmailReconnect)
                                   Padding(
                                     padding: const EdgeInsets.only(top: 6),
                                     child: Semantics(
                                       liveRegion: true,
                                       child: Text(
-                                        widget.syncSucceeded!
+                                        widget.gmailReconnect
+                                          ? (chinese?'Google 登录已失效，请在“账户名称与标签”中重新授权原邮箱。':'Google sign-in expired. Reconnect this mailbox in Account names.')
+                                          : widget.syncSucceeded!
                                             ? (chinese
                                                   ? '此邮箱已同步。'
                                                   : 'Mailbox synced.')
@@ -1905,7 +2017,6 @@ class _MailboxPageState extends State<MailboxPage> {
                                   ),
                                 ),
                               ],
-                              const SizedBox(height: 8),
                             ],
                           ),
                         ),
@@ -1954,6 +2065,8 @@ class _MailboxPageState extends State<MailboxPage> {
                           final row = MailboxMessageRow(
                             key: ValueKey('message-${message.id}'),
                             message: message,
+                            hideReadState: _sentView || _draftView,
+                            resumeDraft: _draftView && !_selecting && widget.actions != null && widget.profileDirectory != null,
                             labels: _labels[message.id] ?? const [],
                             accountColor: selected == null
                                 ? savedAccountColor(
@@ -2106,7 +2219,7 @@ class _MailboxPageState extends State<MailboxPage> {
                               ? (chinese
                                     ? '请检查现有资料库的访问权限，然后重试。'
                                     : 'Check access to the existing profile, then retry.')
-                              : widget.view == MailboxView.snoozed
+                              : restoreHint ?? (widget.view == MailboxView.snoozed
                               ? (chinese
                                     ? '已有的稍后处理记录会显示在这里。'
                                     : 'Existing snoozes appear here.')
@@ -2116,8 +2229,9 @@ class _MailboxPageState extends State<MailboxPage> {
                                     : 'Sync this mailbox to download messages.')
                               : (chinese
                                     ? '选择一个邮箱后可同步。'
-                                    : 'Select a mailbox to sync it.'),
-                          onRetry: _error ? _reloadMailbox : null,
+                                    : 'Select a mailbox to sync it.')),
+                          onRetry: _error ? _reloadMailbox : selected != null && restoredNeedsSync && !restoredNeedsLogin && !widget.syncing ? widget.onSync : null,
+                          actionLabel: !_error && selected != null && restoredNeedsSync && !restoredNeedsLogin && widget.onSync != null ? (chinese ? '下载服务器邮件' : 'Download server mail') : null,
                           chinese: chinese,
                         )
                       else
@@ -2156,7 +2270,20 @@ class _MailboxPageState extends State<MailboxPage> {
                     ],
                   ),
                 ),
-              ] else
+              ] else if (setup != null)
+                _status(
+                  context,
+                  busy: loading || _creatingFirstProfile,
+                  title: chinese ? '设置本机资料库' : 'Set up your local profile',
+                  detail: _setupFailed
+                      ? (chinese ? '资料库未能创建，请重试。' : 'Setup did not finish. You can try again.')
+                      : (chinese ? '此 iPhone 上还没有邮件资料库。创建后即可添加邮箱。'
+                          : 'This iPhone has no mail profile yet. Create one to add a mailbox.'),
+                  actionLabel: chinese ? '创建本机资料库' : 'Create local profile',
+                  onRetry: () => _createFirstProfile(setup),
+                  chinese: chinese,
+                )
+              else
                 _status(
                   context,
                   busy: loading,
@@ -2165,11 +2292,11 @@ class _MailboxPageState extends State<MailboxPage> {
                       : (chinese ? '资料库中还没有账户' : 'No accounts in this profile'),
                   detail: accounts.hasError
                       ? (chinese
-                            ? '请检查原客户端的资料目录与访问权限，然后重试。此预览不会新建资料库。(${accounts.error})'
-                            : 'Check the existing profile and access permissions, then retry. This preview will not create a database. (${accounts.error})')
+                            ? '请检查现有资料库及其访问权限，然后重试。'
+                            : 'Check the existing profile and access permissions, then retry.')
                       : (chinese
-                            ? '请在原客户端添加账户并同步邮件后刷新。'
-                            : 'Add an account and sync mail in the existing client, then refresh.'),
+                            ? '可在设置的「账户名称与标签」中添加邮箱。'
+                            : 'Add a mailbox in Settings under Account names and labels.'),
                   onRetry: accounts.hasError ? widget.onReload : null,
                   chinese: chinese,
                 ),
@@ -2189,6 +2316,7 @@ class _MailboxPageState extends State<MailboxPage> {
     required String detail,
     required bool chinese,
     VoidCallback? onRetry,
+    String? actionLabel,
   }) => SliverFillRemaining(
     hasScrollBody: false,
     child: SafeArea(
@@ -2202,6 +2330,13 @@ class _MailboxPageState extends State<MailboxPage> {
                   child: CupertinoActivityIndicator(
                     animating: ModalRoute.isCurrentOf(context) ?? true,
                   ),
+                )
+              : PebbleTouch.enabled
+              ? PebbleTouchState(
+                  icon: actionLabel != null ? CupertinoIcons.envelope_open : onRetry == null ? CupertinoIcons.tray : CupertinoIcons.exclamationmark_circle,
+                  title: title, detail: detail,
+                  actionLabel: onRetry == null ? null : actionLabel ?? (chinese ? '重试' : 'Retry'),
+                  onAction: onRetry,
                 )
               : Column(
                   mainAxisSize: MainAxisSize.min,
@@ -2234,7 +2369,7 @@ class _MailboxPageState extends State<MailboxPage> {
                     if (onRetry != null)
                       CupertinoButton(
                         onPressed: onRetry,
-                        child: Text(chinese ? '重试' : 'Retry'),
+                        child: Text(actionLabel ?? (chinese ? '重试' : 'Retry')),
                       ),
                   ],
                 ),
@@ -2265,9 +2400,13 @@ class MailboxMessageRow extends StatefulWidget {
     this.onArchive,
     this.onDelete,
     this.highlightQuery,
+    this.hideReadState = false,
+    this.resumeDraft = false,
   });
 
   final MessagePreview message;
+  final bool hideReadState;
+  final bool resumeDraft;
   final bool chinese;
   final VoidCallback? onPressed;
   final String? accountEmail;
@@ -2444,6 +2583,7 @@ class _MailboxMessageRowState extends State<MailboxMessageRow> {
 
   @override
   Widget build(BuildContext context) {
+    final visuallyRead = widget.hideReadState || message.isRead;
     final textColor = PebbleColors.text.resolveFrom(context);
     final secondary = PebbleColors.textSecondary.resolveFrom(context);
     final tertiary = PebbleColors.textTertiary.resolveFrom(context);
@@ -2462,21 +2602,23 @@ class _MailboxMessageRowState extends State<MailboxMessageRow> {
         ? PebbleColors.accent.withValues(alpha: 0.12)
         : _hovered
         ? PebbleColors.hover.resolveFrom(context)
-        : message.isRead
+        : visuallyRead
         ? null
         : PebbleColors.unreadTint.resolveFrom(context);
     final senderName = message.fromName.trim().isEmpty
         ? message.fromAddress
         : message.fromName;
-    final avatarSize = PebbleDensity.avatar(context);
+    final avatarSize = PebbleTouch.enabled ? 38.0 : 32.0;
     final avatarColor =
         widget.accountColor ?? PebbleColors.accent.resolveFrom(context);
-    final rowPaddingV = PebbleDensity.rowPaddingV(context);
+    final touch = PebbleTouch.enabled;
+    final avatarPaper = PebbleTouch.wash(context, avatarColor, .09);
+    final rowPaddingV = touch ? 12.0 : PebbleDensity.rowPaddingV(context);
     return MergeSemantics(
       child: Semantics(
         selected: widget.keyboardSelected ? true : null,
         liveRegion: widget.keyboardSelected,
-        label: message.isRead
+        label: widget.hideReadState ? null : visuallyRead
             ? (chinese ? '已读' : 'Read')
             : (chinese ? '未读' : 'Unread'),
         child: CupertinoButton(
@@ -2500,7 +2642,8 @@ class _MailboxMessageRowState extends State<MailboxMessageRow> {
                   ),
                   decoration: BoxDecoration(
                     color: background,
-                    border: Border(
+                    borderRadius: widget.keyboardSelected || _hovered ? BorderRadius.circular(PebbleRadius.control) : null,
+                    border: widget.keyboardSelected || _hovered ? null : Border(
                       bottom: BorderSide(
                         color: PebbleColors.border.resolveFrom(context),
                         width: 0.5,
@@ -2522,7 +2665,7 @@ class _MailboxMessageRowState extends State<MailboxMessageRow> {
                           child: SizedBox(
                             width: 8,
                             height: 8,
-                            child: message.isRead
+                            child: visuallyRead
                                 ? null
                                 : DecoratedBox(
                                     decoration: BoxDecoration(
@@ -2537,7 +2680,7 @@ class _MailboxMessageRowState extends State<MailboxMessageRow> {
                           width: avatarSize,
                           height: avatarSize,
                           decoration: BoxDecoration(
-                            color: avatarColor,
+                            color: avatarPaper,
                             shape: BoxShape.circle,
                           ),
                           child: Center(
@@ -2548,7 +2691,7 @@ class _MailboxMessageRowState extends State<MailboxMessageRow> {
                               ),
                               textScaler: TextScaler.noScaling,
                               style: TextStyle(
-                                color: const Color(0xffffffff),
+                                color: PebbleTouch.ink(avatarColor, avatarPaper),
                                 fontSize: avatarSize * 0.38,
                                 fontWeight: FontWeight.w700,
                               ),
@@ -2566,69 +2709,22 @@ class _MailboxMessageRowState extends State<MailboxMessageRow> {
                                   Expanded(
                                     flex: 3,
                                     child: _rowText(
-                                      senderName,
+                                      widget.resumeDraft ? (chinese ? '继续写' : 'Continue draft') : senderName,
                                       TextStyle(
-                                        color: textColor,
-                                        fontSize: PebbleDensity.sender(context),
-                                        fontWeight: message.isRead
-                                            ? FontWeight.w400
-                                            : FontWeight.w600,
+                                        color: widget.resumeDraft ? PebbleTouch.ink(avatarColor, PebbleColors.main.resolveFrom(context)) : textColor,
+                                        fontSize: touch ? 16 : PebbleDensity.sender(context),
+                                        fontWeight: visuallyRead
+                                            ? (touch ? FontWeight.w500 : FontWeight.w400)
+                                            : (touch ? FontWeight.w700 : FontWeight.w600),
                                       ),
                                     ),
                                   ),
                                   const SizedBox(width: 8),
                                   Flexible(
                                     flex: 2,
-                                    child: Text(
-                                      _listDate(message.dateSeconds.toInt()),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: message.isRead
-                                            ? tertiary
-                                            : PebbleColors.accent,
-                                        fontSize: PebbleDensity.meta(context),
-                                        fontWeight: message.isRead
-                                            ? FontWeight.w400
-                                            : FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 2),
-                              _rowText(
-                                message.subject.trim().isEmpty
-                                    ? (chinese ? '（无主题）' : '(No subject)')
-                                    : message.subject,
-                                TextStyle(
-                                  color: textColor,
-                                  fontSize: PebbleDensity.subject(context),
-                                  fontWeight: message.isRead
-                                      ? FontWeight.w400
-                                      : FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              _rowText(
-                                message.snippet,
-                                TextStyle(
-                                  color: secondary,
-                                  fontSize: PebbleDensity.snippet(context),
-                                  height: 1.4,
-                                ),
-                                maxLines: PebbleDensity.snippetLines(context),
-                              ),
-                              if (message.hasAttachments ||
-                                  message.isStarred ||
-                                  customLabels.isNotEmpty ||
-                                  wakeTime.isNotEmpty) ...[
-                                const SizedBox(height: 6),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 4,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
+                                    fit: FlexFit.tight,
+                                    child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                                  if (message.hasAttachments || message.isStarred) ...[
                                     if (message.hasAttachments)
                                       Icon(
                                         CupertinoIcons.paperclip,
@@ -2641,6 +2737,53 @@ class _MailboxMessageRowState extends State<MailboxMessageRow> {
                                         size: 13,
                                         color: PebbleColors.star,
                                       ),
+                                    const SizedBox(width: 6),
+                                  ],
+                                  Flexible(child: Text(
+                                        _listDate(message.dateSeconds.toInt()),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: secondary,
+                                          fontSize: PebbleDensity.meta(context),
+                                          fontWeight: visuallyRead ? FontWeight.w400 : FontWeight.w500,
+                                        ),
+                                      )),
+                                    ]),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              _rowText(
+                                message.subject.trim().isEmpty
+                                    ? (chinese ? '（无主题）' : '(No subject)')
+                                    : message.subject,
+                                TextStyle(
+                                  color: textColor,
+                                  fontSize: touch ? 15 : PebbleDensity.subject(context),
+                                  fontWeight: visuallyRead
+                                      ? FontWeight.w400
+                                      : FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              _rowText(
+                                message.snippet,
+                                TextStyle(
+                                  color: secondary,
+                                  fontSize: touch ? 14 : PebbleDensity.snippet(context),
+                                  height: 1.4,
+                                ),
+                                maxLines: PebbleDensity.snippetLines(context),
+                              ),
+                              if (customLabels.isNotEmpty ||
+                                  wakeTime.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
                                     if (customLabels.isNotEmpty)
                                       ConstrainedBox(
                                         constraints: const BoxConstraints(
@@ -2752,6 +2895,11 @@ class _MailboxGroupHeader extends StatelessWidget {
       1 => chinese ? '昨天' : 'Yesterday',
       _ => chinese ? '更早' : 'Earlier',
     };
+    if(PebbleTouch.enabled) return Semantics(header:true,child:Padding(padding:const EdgeInsets.fromLTRB(18,15,16,6),
+      child:Wrap(alignment:WrapAlignment.spaceBetween,crossAxisAlignment:WrapCrossAlignment.center,spacing:8,children:[
+        Text(label,style:TextStyle(fontSize:14,fontWeight:FontWeight.w600,color:tertiary)),
+        if(unread>0)Text(chinese?'$unread 封未读':'$unread unread',style:TextStyle(fontSize:13,color:PebbleColors.textSecondary.resolveFrom(context))),
+      ])));
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
       child: Row(

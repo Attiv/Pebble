@@ -3,6 +3,7 @@
 // core in lib/src/core through the facade in lib/src/facade; the file
 // name is kept so existing imports across the UI keep working.
 
+export 'src/core/backup.dart' show NoMailboxLoginToExport;
 export 'src/facade/api.dart'
     show
         AccountSummary,
@@ -82,6 +83,7 @@ export 'src/facade/api/compose.dart'
     show
         ComposeDraft,
         ComposeFile,
+        ComposeQuote,
         ComposeRequest,
         RemoteComposeSummary,
         RemoteComposePage,
@@ -147,8 +149,10 @@ export 'src/facade/api/backup.dart'
         BackupPreferences,
         BackupSummary,
         BackupRestorePreview,
+        BackupAccountReadiness,
         BackupRestoreSnapshot;
 
 /// Kept for call-site compatibility: the Dart core needs no native
 /// library initialization.
 Future<void> initializeRustBridge() async {}
+

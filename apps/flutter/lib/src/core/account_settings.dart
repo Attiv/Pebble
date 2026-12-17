@@ -25,6 +25,8 @@ import 'credentials.dart';
 import 'imap_provider.dart';
 import 'network_proxy.dart';
 import 'oauth.dart';
+import 'gmail_provider.dart';
+import 'mobile_google_oauth.dart';
 import 'pebble_crypto.dart';
 import 'pending.dart';
 import 'pop3_provider.dart';
@@ -353,9 +355,16 @@ class ConnectionTestService {
     }
     if (account.provider == 'gmail') {
       final provider = await connector.connectGmail(accountId);
-      final (email, _) = await provider.getProfile();
-      if (email.isEmpty) return 'Gmail connection successful';
-      return 'Gmail connection successful ($email)';
+      try {
+        final (email, _) = await provider.getProfile();
+        if (email.isEmpty) return 'Gmail connection successful';
+        return 'Gmail connection successful ($email)';
+      } on GmailException catch (error) {
+        if (error.statusCode == 401) throw SignInIssue.needsReauth;
+        if (error.statusCode == 403) throw SignInIssue.denied;
+        if (error.transport || error.statusCode == 429 || (error.statusCode ?? 0) >= 500) throw SignInIssue.network;
+        rethrow;
+      }
     }
     if (account.provider == 'outlook') {
       final provider = await connector.connectOutlook(accountId);
@@ -431,6 +440,17 @@ const incomingSettingsInvalidText =
 const smtpSettingsInvalidText =
     'Valid password-based SMTP settings with verified TLS are required';
 
+/// The restored row has metadata but no saved login envelope. This is
+/// different from a broken encrypted envelope or an unsafe SMTP config.
+class RestoredSmtpLoginMissing extends MailValidationError {
+  RestoredSmtpLoginMissing(this.canReconnect) : super('Restored mailbox sign-in is missing');
+  final bool canReconnect;
+}
+
+class SmtpOAuthManaged extends MailValidationError {
+  SmtpOAuthManaged() : super('OAuth-managed credentials cannot be edited as a password');
+}
+
 class ManualSettingsService {
   ManualSettingsService(this.store, this.creds, this.crypto);
 
@@ -450,7 +470,14 @@ class ManualSettingsService {
       throw _invalid(invalidText);
     }
     final ciphertext = store.getAuthDataCiphertext(accountId);
-    if (ciphertext == null) throw _invalid(invalidText);
+    if (ciphertext == null) {
+      if (invalidText == smtpSettingsInvalidText &&
+          store.getSyncStateRaw(accountId)?['restored_from_backup_at'] != null) {
+        throw RestoredSmtpLoginMissing(
+            store.reconnectablePlaceholder(account.provider, account.email)?.id == accountId);
+      }
+      throw _invalid(invalidText);
+    }
     final decrypted =
         await crypto.decryptFor('accounts.auth_data', accountId, ciphertext);
     final Map<String, dynamic> auth;
@@ -460,7 +487,10 @@ class ManualSettingsService {
     } catch (_) {
       throw _invalid(invalidText);
     }
-    if (auth.containsKey('xoauth2')) throw _invalid(invalidText);
+    if (auth.containsKey('xoauth2')) {
+      if (invalidText == smtpSettingsInvalidText) throw SmtpOAuthManaged();
+      throw _invalid(invalidText);
+    }
     return (ciphertext, auth, account);
   }
 
@@ -469,8 +499,11 @@ class ManualSettingsService {
     final host = slot['host'] as String? ?? '';
     final port = (slot['port'] as num?)?.toInt() ?? 0;
     final username = slot['username'] as String? ?? '';
+    final transport = slot['security'];
     if (!_validSettingsHost(host) ||
-        port == 0 ||
+        (transport != null && (transport is! String ||
+            !const {'tls', 'starttls', 'plain'}.contains(transport.toLowerCase()))) ||
+        port < 1 || port > 65535 ||
         username.trim().isEmpty ||
         _hasControl(username) ||
         connectionSecurityFromSlot(slot) == ImapSecurity.plain ||
@@ -494,7 +527,7 @@ class ManualSettingsService {
   void _validateSmtpSettings(
       ManualSmtpSettings settings, String invalidText) {
     if (!_validSettingsHost(settings.host) ||
-        settings.port == 0 ||
+        (settings.port < 1 || settings.port > 65535) ||
         settings.username.trim().isEmpty ||
         _hasControl(settings.username) ||
         settings.security == ImapSecurity.plain) {
@@ -630,10 +663,23 @@ class ManualSettingsService {
 
   Future<ManualSmtpSettings> getManualSmtpSettings(String accountId) async {
     final (_, auth, _) = await _readAuth(accountId, smtpSettingsInvalidText);
+    return _readSmtpMetadata(auth);
+  }
+
+  // No inferred host, username or port. Only a wholly absent SMTP section
+  // may be initialized; a corrupt, plaintext or unverified one fails closed.
+  static const _noSmtp = ManualSmtpSettings(
+      host: '', port: 0, username: '', security: ImapSecurity.tls);
+
+  ManualSmtpSettings _readSmtpMetadata(Map<String, dynamic> auth) {
     final slot = auth['smtp'];
-    if (slot is! Map<String, dynamic>) {
-      throw _invalid(smtpSettingsInvalidText);
+    if (slot == null || (slot is Map && slot.isEmpty)) {
+      final incoming = auth['imap'];
+      if (incoming is! Map<String, dynamic>) throw _invalid(smtpSettingsInvalidText);
+      _validateSlot(incoming, smtpSettingsInvalidText);
+      return _noSmtp;
     }
+    if (slot is! Map<String, dynamic>) throw _invalid(smtpSettingsInvalidText);
     _validateSlot(slot, smtpSettingsInvalidText);
     return _smtpMetadata(slot);
   }
@@ -649,14 +695,11 @@ class ManualSettingsService {
     _validateNewPassword(password, smtpSettingsInvalidText);
     final (ciphertext, auth, _) =
         await _readAuth(accountId, smtpSettingsInvalidText);
-    final slot = auth['smtp'];
-    if (slot is! Map<String, dynamic>) {
-      throw _invalid(smtpSettingsInvalidText);
-    }
-    _validateSlot(slot, smtpSettingsInvalidText);
-    if (_smtpMetadata(slot) != expected) {
+    if (_readSmtpMetadata(auth) != expected) {
       throw MailValidationError('SMTP settings changed; reopen the editor');
     }
+    final slot = (auth['smtp'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+    auth['smtp'] = slot;
     slot['host'] = settings.host;
     slot['port'] = settings.port;
     slot['username'] = settings.username;

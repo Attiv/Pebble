@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pebble/compose_page.dart';
 import 'package:pebble/drafts_page.dart';
 import 'package:pebble/mail_actions.dart';
+import 'package:pebble/mailbox_page.dart';
 import 'package:pebble/remote_drafts_page.dart';
 import 'package:pebble/rust_api.dart';
 
@@ -41,11 +42,27 @@ class _Actions extends ProfileMailActions {
   final lists = <(String, String, String?)>[];
   final copies = <(String, String, String)>[];
   final local = <ComposeDraft>[];
+  final sent = <(String, ComposeRequest)>[];
+  @override
+  Future<DeliveryStatus> sendCompose({
+    required String directory,
+    required String accountId,
+    required ComposeRequest request,
+    required bool Function() isCurrent,
+  }) async {
+    sent.add((accountId, request));
+    return DeliveryStatus.sent;
+  }
+
   var signatureReads = 0;
   @override
   bool get authorized => enabled;
   @override
-  Future<bool> authorize({String? expectedDirectory, bool restoreOnly = false, bool autoStartSync = false}) async => enabled;
+  Future<bool> authorize({
+    String? expectedDirectory,
+    bool restoreOnly = false,
+    bool autoStartSync = false,
+  }) async => enabled;
   void revoke() {
     enabled = false;
     notifyListeners();
@@ -441,4 +458,244 @@ void main() {
       actions.dispose();
     },
   );
+
+  Future<void> folder(
+    WidgetTester tester,
+    _Actions actions, {
+    String role = 'drafts',
+    String id = 'new-local-copy',
+    required VoidCallback onRead,
+  }) async {
+    const empty = MessagePage(messages: [], hasMore: false);
+    final message = MessagePreview(
+      id: id,
+      accountId: 'work',
+      subject: 'Recovered subject',
+      snippet: 'Preview only',
+      fromAddress: _account.email,
+      fromName: 'Work',
+      dateSeconds: 1700000000,
+      isRead: true,
+      isStarred: false,
+      hasAttachments: false,
+    );
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: MailboxPage(
+          accounts: const AsyncSnapshot.withData(ConnectionState.done, [
+            _account,
+          ]),
+          actions: actions,
+          profileDirectory: '/fixture/work',
+          selectedAccountId: 'work',
+          selectedFolderId: 'f',
+          view: MailboxView.folders,
+          onSelectAccount: (_) {},
+          onSelectFolder: (_) {},
+          onSelectView: (_) {},
+          onReload: () {},
+          loadFolders: (_) async => [
+            FolderSummary(
+              id: 'f',
+              accountId: 'work',
+              name: 'Drafts',
+              role: role,
+            ),
+          ],
+          loadMessages: ({accountId, folderId, required offset}) async =>
+              MessagePage(messages: [message], hasMore: false),
+          loadStarredMessages: ({required accountId, required offset}) async =>
+              empty,
+          loadSnoozedMessages: ({required accountId, required offset}) async =>
+              empty,
+          onOpenMessage: (_) => onRead(),
+          locale: const Locale('en'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final row = find.byKey(ValueKey('message-$id'));
+    await tester.ensureVisible(row);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'folder resumes the exact draft and sends once to the edited address',
+    (tester) async {
+      final actions = _Actions()..local.add(_copy);
+      await folder(tester, actions, onRead: () => fail('should not read'));
+      expect(find.byType(ComposePage), findsOneWidget);
+      expect(actions.copies, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('compose-to-chip-0')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('compose-to')),
+        'next@example.invalid',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('compose-send')));
+      await tester.pumpAndSettle();
+      expect(actions.sent, isEmpty);
+      expect(find.textContaining('To: next@example.invalid'), findsOneWidget);
+      expect(
+        find.textContaining('Bcc: private@example.invalid'),
+        findsOneWidget,
+      );
+      await tester.tap(find.widgetWithText(CupertinoDialogAction, 'Send'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(actions.sent, hasLength(1));
+      final (account, request) = actions.sent.single;
+      expect(account, _account.id);
+      expect(request.draftId, _copy.draftId);
+      expect(request.bodyText, _copy.bodyText);
+      expect(request.to, ['next@example.invalid']);
+      expect(request.bcc, _copy.bcc);
+      await tester.pumpWidget(const SizedBox());
+      actions.dispose();
+    },
+  );
+
+  testWidgets(
+    'same subject is never a draft ID; preview does not recover or send',
+    (tester) async {
+      var reads = 0;
+      final actions = _Actions()..local.add(_copy);
+      await folder(tester, actions, id: 'not-local', onRead: () => reads++);
+      await tester.tap(find.text('Preview message'));
+      await tester.pumpAndSettle();
+      expect(reads, 1);
+      expect(actions.copies, isEmpty);
+      expect(actions.sent, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      actions.dispose();
+    },
+  );
+
+  testWidgets(
+    'a folder named Drafts without the drafts role remains a reader',
+    (tester) async {
+      var reads = 0;
+      final actions = _Actions()..local.add(_copy);
+      await folder(tester, actions, role: 'inbox', onRead: () => reads++);
+      expect(reads, 1);
+      expect(find.byType(ComposePage), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      actions.dispose();
+    },
+  );
+
+  testWidgets('empty recipient draft focuses To, more menu can cancel safely', (
+    tester,
+  ) async {
+    final actions = _Actions()
+      ..local.add(
+        const ComposeDraft(
+          draftId: 'empty',
+          subject: 'Note',
+          bodyText: 'A draft',
+          to: [],
+          cc: [],
+          bcc: [],
+          attachments: [],
+        ),
+      );
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: DraftsPage(
+          directory: '/fixture/work',
+          account: _account,
+          actions: actions,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(CupertinoIcons.ellipsis));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ComposePage), findsNothing);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<CupertinoTextField>(find.byKey(const ValueKey('compose-to')))
+          .focusNode!
+          .hasFocus,
+      isTrue,
+    );
+    expect(actions.sent, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    actions.dispose();
+  });
+
+  testWidgets(
+    'server-only folder message requires a picker and one explicit recovery',
+    (tester) async {
+      final actions = _Actions();
+      await folder(
+        tester,
+        actions,
+        id: 'provider-message-id',
+        onRead: () => fail('unexpected preview'),
+      );
+      await tester.tap(find.text('Find server draft'));
+      await tester.pumpAndSettle();
+      expect(actions.copies, isEmpty);
+      await choose(tester);
+      expect(actions.copies, isEmpty);
+      await tester.tap(
+        find.widgetWithText(CupertinoDialogAction, 'Recover copy'),
+      );
+      await tester.pumpAndSettle();
+      expect(actions.copies.single, (
+        '/fixture/work',
+        _account.id,
+        _summary.id,
+      ));
+      expect(
+        tester.widget<ComposePage>(find.byType(ComposePage)).initial.draftId,
+        _copy.draftId,
+      );
+      expect(actions.sent, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      actions.dispose();
+    },
+  );
+
+  testWidgets('large-text draft list fits a narrow dark window', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 740);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final actions = _Actions()..local.add(_copy);
+    await tester.pumpWidget(
+      CupertinoApp(
+        theme: const CupertinoThemeData(brightness: Brightness.dark),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: DraftsPage(
+          directory: '/fixture/work',
+          account: _account,
+          actions: actions,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text('Continue'));
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ComposePage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    actions.dispose();
+  });
 }

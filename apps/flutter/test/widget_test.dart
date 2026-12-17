@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pebble/main.dart';
+import 'package:pebble/profile_accounts.dart' show FirstIosProfileRequired;
 import 'package:pebble/rust_api.dart';
 
 Future<List<AccountSummary>> emptyAccounts() async => [];
@@ -102,6 +103,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('No accounts in this profile'), findsOneWidget);
     expect(find.byType(CupertinoActivityIndicator), findsNothing);
+  });
+
+  testWidgets('fresh iOS profile is created only after tapping setup', (tester) async {
+    var created = false;
+    await tester.pumpWidget(PebbleApp(
+      loadFolders: emptyFolders, loadMessages: emptyMessages,
+      loadAccounts: () async {
+        if (!created) throw FirstIosProfileRequired(() async { created = true; });
+        return [];
+      },
+    ));
+    await tester.pumpAndSettle();
+    expect(created, isFalse);
+    expect(find.text('Create local profile'), findsOneWidget);
+    expect(find.text('Existing profile unavailable'), findsNothing);
+    await tester.tap(find.text('Create local profile'));
+    await tester.pumpAndSettle();
+    expect(created, isTrue);
+    expect(find.text('No accounts in this profile'), findsOneWidget);
   });
 
   testWidgets('read errors hide native details and can retry successfully', (

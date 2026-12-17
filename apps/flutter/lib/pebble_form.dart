@@ -1,5 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import 'pebble_touch.dart';
+import 'pebble_secondary.dart';
 import 'pebble_tokens.dart';
 
 /// 表单套件（2026-12-08）。
@@ -9,6 +11,29 @@ import 'pebble_tokens.dart';
 /// 页面只负责往里放内容。
 ///
 /// 约定：强调色只出现在主操作与选中态；危险操作只有终局动作才用红色。
+
+/// Keep the key on the native control for focus traversal and automation.
+CupertinoButton pebblePrimaryButton(
+  BuildContext context, {
+  Key? key,
+  required VoidCallback? onPressed,
+  required Widget child,
+}) {
+  final fill = PebbleTouch.ink(
+    PebbleColors.accent.resolveFrom(context),
+    CupertinoColors.white,
+  );
+  return CupertinoButton(
+    key: key,
+    minimumSize: Size(44, PebbleTouch.target),
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    borderRadius: BorderRadius.circular(PebbleRadius.control),
+    color: fill,
+    foregroundColor: CupertinoColors.white,
+    onPressed: onPressed,
+    child: child,
+  );
+}
 
 /// 分组标题 + 卡片 + 脚注。
 class PebbleFormGroup extends StatelessWidget {
@@ -26,46 +51,22 @@ class PebbleFormGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hair = PebbleColors.border.resolveFrom(context);
-    final secondary = PebbleColors.textSecondary.resolveFrom(context);
-    final rows = <Widget>[];
-    for (var i = 0; i < children.length; i++) {
-      if (i > 0) rows.add(Container(height: 0.5, color: hair));
-      rows.add(children[i]);
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (title != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(6, 20, 6, 8),
-            child: Text(
-              title!,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.4,
-                color: secondary,
+    return PebbleLabeledSection(
+      title: title,
+      footnote: footnote,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Container(height: .5, color: hair),
               ),
-            ),
-          ),
-        Container(
-          decoration: BoxDecoration(
-            color: PebbleColors.card.resolveFrom(context),
-            border: Border.all(color: hair),
-            borderRadius: BorderRadius.circular(PebbleRadius.card),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(children: rows),
-        ),
-        if (footnote != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(6, 8, 6, 0),
-            child: Text(
-              footnote!,
-              style: TextStyle(fontSize: 13, height: 1.5, color: secondary),
-            ),
-          ),
-      ],
+            children[i],
+          ],
+        ],
+      ),
     );
   }
 }
@@ -115,55 +116,72 @@ class PebbleFormField extends StatelessWidget {
   Widget build(BuildContext context) {
     final ink = PebbleColors.text.resolveFrom(context);
     final secondary = PebbleColors.textSecondary.resolveFrom(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
+    final field = Semantics(
+      label: label,
+      child: CupertinoTextField(
+        key: fieldKey,
+        controller: controller,
+        enabled: enabled,
+        obscureText: secret,
+        autocorrect: autocorrect,
+        enableSuggestions: enableSuggestions,
+        enableIMEPersonalizedLearning: false,
+        maxLength: maxLength,
+        textDirection: textDirection,
+        // 密码框不能多行；其余情况原样透传（缺省即单行）。
+        minLines: secret ? null : minLines,
+        maxLines: secret ? 1 : maxLines,
+        keyboardType: keyboardType,
+        placeholder: placeholder,
+        placeholderStyle: TextStyle(
+          fontSize: 14,
+          color: PebbleColors.textTertiary.resolveFrom(context),
+        ),
+        padding: EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: PebbleTouch.enabled ? 14 : 10,
+        ),
+        decoration: BoxDecoration(
+          color: PebbleColors.sunken.resolveFrom(context),
+          borderRadius: BorderRadius.circular(PebbleRadius.control),
+        ),
+        style: TextStyle(fontSize: PebbleTouch.enabled ? 16 : 15, color: ink),
+        onChanged: onChanged,
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, c) {
+        final inline =
+            c.maxWidth >= 410 &&
+            MediaQuery.textScalerOf(context).scale(16) < 21 &&
+            label.runes.length < 24 &&
+            (maxLines ?? 1) == 1;
+        final caption = ExcludeSemantics(
+          child: Text(
             label,
             style: TextStyle(
-              fontSize: 12,
+              fontSize: 14,
               fontWeight: FontWeight.w500,
               color: secondary,
             ),
           ),
-          const SizedBox(height: 6),
-          Semantics(
-            label: label,
-            child: CupertinoTextField(
-              key: fieldKey,
-              controller: controller,
-              enabled: enabled,
-              obscureText: secret,
-              autocorrect: autocorrect,
-              enableSuggestions: enableSuggestions,
-              enableIMEPersonalizedLearning: false,
-              maxLength: maxLength,
-              textDirection: textDirection,
-              // 密码框不能多行；其余情况原样透传（缺省即单行）。
-              minLines: secret ? null : minLines,
-              maxLines: secret ? 1 : maxLines,
-              keyboardType: keyboardType,
-              placeholder: placeholder,
-              placeholderStyle: TextStyle(
-                fontSize: 14,
-                color: PebbleColors.textTertiary.resolveFrom(context),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: PebbleColors.sunken.resolveFrom(context),
-                borderRadius: BorderRadius.circular(PebbleRadius.control),
-                border: Border.all(
-                  color: PebbleColors.border.resolveFrom(context),
+        );
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+          child: inline
+              ? Row(
+                  children: [
+                    SizedBox(width: 118, child: caption),
+                    const SizedBox(width: 10),
+                    Expanded(child: field),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [caption, const SizedBox(height: 6), field],
                 ),
-              ),
-              style: TextStyle(fontSize: 15, color: ink),
-              onChanged: onChanged,
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -188,19 +206,28 @@ class PebbleFormSwitchRow extends StatelessWidget {
     final ink = PebbleColors.text.resolveFrom(context);
     final secondary = PebbleColors.textSecondary.resolveFrom(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+      padding: EdgeInsets.symmetric(
+        horizontal: 14,
+        vertical: PebbleTouch.enabled ? 11 : 8,
+      ),
       child: Row(
         children: [
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label, style: TextStyle(fontSize: 15, color: ink)),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: PebbleTouch.enabled ? 16 : 15,
+                    color: ink,
+                  ),
+                ),
                 if (subtitle != null) ...[
                   const SizedBox(height: 2),
                   Text(
                     subtitle!,
-                    style: TextStyle(fontSize: 12, color: secondary),
+                    style: TextStyle(fontSize: 13, color: secondary),
                   ),
                 ],
               ],
@@ -222,6 +249,7 @@ class PebbleFormActionRow extends StatelessWidget {
     required this.onPressed,
     this.actionKey,
     this.value,
+    this.trailing,
     this.icon,
     this.destructive = false,
   });
@@ -232,6 +260,7 @@ class PebbleFormActionRow extends StatelessWidget {
   final Key? actionKey;
   final VoidCallback? onPressed;
   final String? value;
+  final Widget? trailing;
   final IconData? icon;
   final bool destructive;
 
@@ -252,7 +281,7 @@ class PebbleFormActionRow extends StatelessWidget {
             child: Text(
               label,
               style: TextStyle(
-                fontSize: 15,
+                fontSize: PebbleTouch.enabled ? 16 : 15,
                 color: onPressed == null
                     ? tertiary
                     : destructive
@@ -261,11 +290,27 @@ class PebbleFormActionRow extends StatelessWidget {
               ),
             ),
           ),
-          if (value != null) ...[
-            Text(value!, style: TextStyle(fontSize: 14, color: secondary)),
+          if (trailing != null) ...[
+            Flexible(child: trailing!),
+            const SizedBox(width: 6),
+          ] else if (value != null) ...[
+            if (PebbleTouch.enabled)
+              Flexible(
+                child: Text(
+                  value!,
+                  textAlign: TextAlign.end,
+                  style: TextStyle(fontSize: 14, color: secondary),
+                ),
+              )
+            else
+              Text(value!, style: TextStyle(fontSize: 14, color: secondary)),
             const SizedBox(width: 6),
           ],
-          Icon(icon ?? CupertinoIcons.chevron_forward, size: 15, color: tertiary),
+          Icon(
+            icon ?? CupertinoIcons.chevron_forward,
+            size: 15,
+            color: tertiary,
+          ),
         ],
       ),
     );
@@ -350,10 +395,10 @@ class PebbleFormButton extends StatelessWidget {
     if (primary) {
       return SizedBox(
         width: double.infinity,
-        child: CupertinoButton.filled(
+        child: pebblePrimaryButton(
+          context,
           key: buttonKey,
           onPressed: busy ? null : onPressed,
-          borderRadius: BorderRadius.circular(PebbleRadius.control),
           child: child,
         ),
       );
@@ -386,17 +431,41 @@ class PebbleFormStatus extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     liveRegion: true,
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(6, 10, 6, 0),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: 13,
-          height: 1.5,
-          color: error
-              ? PebbleColors.danger
-              : PebbleColors.textSecondary.resolveFrom(context),
-        ),
+    child: Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      decoration: BoxDecoration(
+        color:
+            (error
+                    ? PebbleColors.danger
+                    : PebbleColors.accent.resolveFrom(context))
+                .withValues(alpha: .08),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ExcludeSemantics(
+            child: Icon(
+              error
+                  ? CupertinoIcons.exclamationmark_circle
+                  : CupertinoIcons.info_circle,
+              size: 17,
+              color: PebbleColors.textSecondary.resolveFrom(context),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.4,
+                color: PebbleColors.text.resolveFrom(context),
+              ),
+            ),
+          ),
+        ],
       ),
     ),
   );
@@ -408,7 +477,7 @@ class PebbleFormBody extends StatelessWidget {
     super.key,
     required this.children,
     this.maxWidth = 680,
-    this.padding = const EdgeInsets.fromLTRB(20, 12, 20, 32),
+    this.padding = const EdgeInsets.fromLTRB(16, 16, 16, 32),
   });
 
   final List<Widget> children;

@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'compose_page.dart';
 import 'mail_actions.dart';
+import 'profile_editing_consent.dart';
 import 'rust_api.dart';
 
 Future<bool> authorizeCompose(
@@ -9,31 +12,14 @@ Future<bool> authorizeCompose(
   String directory,
   ProfileMailActions actions,
 ) async {
-  if (!actions.authorized) {
-    final zh = Localizations.localeOf(context).languageCode == 'zh';
-    final allow = await showCupertinoDialog<bool>(
-      context: context,
-      builder: (context) => CupertinoAlertDialog(
-        title: Text(zh ? '允许编辑此资料库？' : 'Allow editing this profile?'),
-        content: Text(
-          zh ? '请先关闭使用此资料库的原客户端。草稿、附件和发送操作需要编辑权限，已有待处理邮件更改也会重试。' : 'Close the other client using this profile first. Drafts, attachments and sending need editing access. Existing saved mail changes will also retry.',
-        ),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(zh ? '取消' : 'Cancel'),
-          ),
-          CupertinoDialogAction(
-            isDefaultAction: true,
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(zh ? '允许编辑' : 'Allow editing'),
-          ),
-        ],
-      ),
-    );
-    if (allow != true || !context.mounted) return false;
-  }
-  return actions.authorize(expectedDirectory: directory);
+  final zh = Localizations.localeOf(context).languageCode == 'zh';
+  return allowProfileChanges(
+    context: context,
+    actions: actions,
+    directory: directory,
+    isCurrent: () => context.mounted,
+    explanation: zh ? '草稿和附件需要编辑当前资料库的权限；发送仍由你确认。可在「设置 → 本机资料库」撤销已记住的授权。' : 'Drafts and attachments need editing access to this library. Sending still requires your action. Revoke a remembered choice in Settings → Local library.',
+  );
 }
 
 Future<bool> openComposePage({
@@ -83,6 +69,7 @@ Future<bool> openComposePage({
           account: account,
           actions: actions,
           initial: draft,
+          returnAfterConfirmedSend: Platform.isMacOS,
           intent: intent,
         ),
       ),

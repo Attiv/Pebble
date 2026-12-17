@@ -174,7 +174,7 @@ void main() {
             supportedLocales: const [Locale('en'), Locale('zh')],
             localizationsDelegates: GlobalCupertinoLocalizations.delegates,
             theme: const CupertinoThemeData(brightness: Brightness.dark),
-            home: MailEditingSettings(actions: actions),
+            home: MailSettingsControls(actions: actions),
           ),
         );
         final toggle = find.byKey(const ValueKey('start-hidden-to-tray'));
@@ -204,7 +204,7 @@ void main() {
       final actions = FakeEditingActions()..enabled = true;
       addTearDown(actions.dispose);
       await tester.pumpWidget(
-        CupertinoApp(home: MailEditingSettings(actions: actions)),
+        CupertinoApp(home: MailSettingsControls(actions: actions)),
       );
       final mode = find.text('Foreground sync mode');
       await tester.ensureVisible(mode);
@@ -236,7 +236,7 @@ void main() {
       ..mode = RealtimeMode.manual;
     addTearDown(actions.dispose);
     await tester.pumpWidget(
-      CupertinoApp(home: MailEditingSettings(actions: actions)),
+      CupertinoApp(home: MailSettingsControls(actions: actions)),
     );
     final toggle = find.byKey(const ValueKey('toggle-foreground-sync'));
     await tester.ensureVisible(toggle);
@@ -267,7 +267,7 @@ void main() {
     final actions = FakeEditingActions();
     addTearDown(actions.dispose);
     await tester.pumpWidget(
-      CupertinoApp(home: MailEditingSettings(actions: actions)),
+      CupertinoApp(home: MailSettingsControls(actions: actions)),
     );
     final tile = find.byKey(const ValueKey('import-legacy-sync-mode'));
     await tester.ensureVisible(tile);
@@ -286,7 +286,7 @@ void main() {
       final actions = FakeEditingActions()..enabled = true;
       addTearDown(actions.dispose);
       await tester.pumpWidget(
-        CupertinoApp(home: MailEditingSettings(actions: actions)),
+        CupertinoApp(home: MailSettingsControls(actions: actions)),
       );
       await tester.ensureVisible(find.text('Foreground sync mode'));
       await tester.pump();
@@ -312,7 +312,7 @@ void main() {
         locale: const Locale('zh'),
         supportedLocales: const [Locale('zh')],
         localizationsDelegates: GlobalCupertinoLocalizations.delegates,
-        home: MailEditingSettings(actions: actions),
+        home: MailSettingsControls(actions: actions),
       ),
     );
     final retry = find.byKey(const ValueKey('retry-sync-mode-preference'));
@@ -331,7 +331,7 @@ void main() {
     final actions = FakeEditingActions();
     addTearDown(actions.dispose);
     await tester.pumpWidget(
-      CupertinoApp(home: MailEditingSettings(actions: actions)),
+      CupertinoApp(home: MailSettingsControls(actions: actions)),
     );
     final read = find.byKey(const ValueKey('check-push-permission'));
     await tester.ensureVisible(read);
@@ -356,7 +356,7 @@ void main() {
       final actions = FakeEditingActions();
       addTearDown(actions.dispose);
       await tester.pumpWidget(
-        CupertinoApp(home: MailEditingSettings(actions: actions)),
+        CupertinoApp(home: MailSettingsControls(actions: actions)),
       );
       final toggle = find.byKey(const ValueKey('toggle-mail-notifications'));
       await tester.ensureVisible(toggle);
@@ -414,7 +414,7 @@ void main() {
               .copyWith(textScaler: const TextScaler.linear(3.2)),
           child: child!,
         ),
-        home: MailEditingSettings(actions: actions),
+        home: MailSettingsControls(actions: actions),
       ),
     );
     final toggle = find.byKey(const ValueKey('toggle-mail-notifications'));
@@ -448,6 +448,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Settings'));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('settings-chapter-sync')));
+      await tester.pumpAndSettle();
       final toggle = find.byKey(const ValueKey('toggle-foreground-sync'));
       await tester.ensureVisible(toggle);
       await tester.pumpAndSettle();
@@ -464,7 +466,7 @@ void main() {
     final actions = FakeEditingActions();
     addTearDown(actions.dispose);
     await tester.pumpWidget(
-      CupertinoApp(home: MailEditingSettings(actions: actions)),
+      CupertinoApp(home: MailSettingsControls(actions: actions)),
     );
     final toggle = find.byKey(const ValueKey('toggle-foreground-sync'));
     await tester.ensureVisible(toggle);
@@ -517,7 +519,7 @@ void main() {
                 .copyWith(textScaler: const TextScaler.linear(3.2)),
             child: child!,
           ),
-          home: MailEditingSettings(actions: actions),
+          home: MailSettingsControls(actions: actions),
         ),
       );
       final toggle = find.byKey(const ValueKey('toggle-foreground-sync'));
@@ -537,7 +539,7 @@ void main() {
     (tester) async {
       final actions = FakeEditingActions()..enabled = true;
       await tester.pumpWidget(
-        CupertinoApp(home: MailEditingSettings(actions: actions)),
+        CupertinoApp(home: MailSettingsControls(actions: actions)),
       );
       expect(
         find.textContaining('Unsynced operations: 3; failed: 1.'),
@@ -557,7 +559,7 @@ void main() {
   ) async {
     final actions = FakeEditingActions();
     await tester.pumpWidget(
-      CupertinoApp(home: MailEditingSettings(actions: actions)),
+      CupertinoApp(home: MailSettingsControls(actions: actions)),
     );
     expect(actions.opens, 0);
     await tester.ensureVisible(
@@ -583,7 +585,7 @@ void main() {
     (tester) async {
       final actions = FakeEditingActions()..fail = true;
       await tester.pumpWidget(
-        CupertinoApp(home: MailEditingSettings(actions: actions)),
+        CupertinoApp(home: MailSettingsControls(actions: actions)),
       );
       await tester.ensureVisible(
         find.byKey(const ValueKey('toggle-profile-editing')),
@@ -620,7 +622,7 @@ void main() {
                 .copyWith(textScaler: const TextScaler.linear(3.2)),
             child: child!,
           ),
-          home: MailEditingSettings(actions: FakeEditingActions()),
+          home: MailSettingsControls(actions: FakeEditingActions()),
         ),
       );
       await tester.pumpAndSettle();

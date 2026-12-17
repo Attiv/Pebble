@@ -4,6 +4,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'message_contact_sheet.dart';
 import 'pebble_empty_state.dart';
+import 'pebble_touch.dart';
 import 'pebble_tokens.dart';
 import 'contact_editor.dart';
 import 'contact_files_page.dart';
@@ -440,6 +441,7 @@ class _ContactsPageState extends State<ContactsPage> {
   Widget build(BuildContext context) {
     final chinese = Localizations.localeOf(context).languageCode == 'zh';
     final state = widget.controller;
+    final touch = PebbleTouch.enabled;
     final secondaryInk = CupertinoColors.label
         .resolveFrom(context)
         .withValues(alpha: 0.72);
@@ -484,7 +486,7 @@ class _ContactsPageState extends State<ContactsPage> {
                                   horizontal: 14,
                                   vertical: 7,
                                 ),
-                                minimumSize: const Size(0, 32),
+                                minimumSize: touch ? const Size(48, 48) : const Size(0, 32),
                                 borderRadius: BorderRadius.circular(
                                   PebbleRadius.pill,
                                 ),
@@ -520,7 +522,7 @@ class _ContactsPageState extends State<ContactsPage> {
                                   horizontal: 10,
                                   vertical: 5,
                                 ),
-                                minimumSize: const Size(0, 30),
+                                minimumSize: touch ? const Size(48, 48) : const Size(0, 30),
                                 borderRadius: BorderRadius.circular(
                                   PebbleRadius.pill,
                                 ),
@@ -552,21 +554,23 @@ class _ContactsPageState extends State<ContactsPage> {
                         Align(
                           alignment: AlignmentDirectional.centerStart,
                           child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 520),
+                            constraints: const BoxConstraints(maxWidth: 800),
                             child: CupertinoSearchTextField(
                               key: const ValueKey('contact-search'),
+                              backgroundColor: PebbleColors.sunken.resolveFrom(context),
+                              borderRadius: BorderRadius.circular(PebbleRadius.control),
                               controller: _query,
                               placeholder: chinese
                                   ? '搜索姓名或邮箱'
                                   : 'Search name or email',
-                              padding: const EdgeInsets.symmetric(
+                              padding: EdgeInsets.symmetric(
                                 horizontal: 10,
-                                vertical: 8,
+                                vertical: touch ? 13 : 8,
                               ),
                               style: CupertinoTheme.of(context)
                                   .textTheme
                                   .textStyle
-                                  .copyWith(fontSize: PebbleType.body),
+                                  .copyWith(fontSize: touch ? 16 : PebbleType.body),
                               placeholderStyle: CupertinoTheme.of(context)
                                   .textTheme
                                   .textStyle
@@ -618,11 +622,11 @@ class _ContactsPageState extends State<ContactsPage> {
                       final initial = nameShown.trim().isEmpty
                           ? '?'
                           : nameShown.trim().characters.first.toUpperCase();
-                      return CupertinoButton(
+                      final entry=CupertinoButton(
                         key: ValueKey('contact-${contact.id}'),
-                        padding: const EdgeInsets.symmetric(
+                        padding: EdgeInsets.symmetric(
                           horizontal: 10,
-                          vertical: 9,
+                          vertical: touch ? 12 : 9,
                         ),
                         minimumSize: const Size(44, 44),
                         alignment: AlignmentDirectional.centerStart,
@@ -632,26 +636,19 @@ class _ContactsPageState extends State<ContactsPage> {
                         child: Row(
                           children: [
                             Container(
-                              width: 32,
-                              height: 32,
+                              width: touch ? 40 : 34,
+                              height: touch ? 40 : 34,
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: PebbleColors.accent.withValues(
-                                  alpha: 0.11,
-                                ),
-                                border: Border.all(
-                                  color: PebbleColors.accent.withValues(
-                                    alpha: 0.28,
-                                  ),
-                                ),
+                                color: PebbleTouch.wash(context,PebbleColors.accent.resolveFrom(context),.09),
                               ),
                               child: Text(
                                 initial,
                                 style: TextStyle(
-                                  fontSize: PebbleType.caption,
+                                  fontSize: touch ? 16 : 14,
                                   fontWeight: FontWeight.w700,
-                                  color: PebbleColors.accent,
+                                  color: touch ? PebbleTouch.ink(PebbleColors.accent.resolveFrom(context), PebbleTouch.wash(context, PebbleColors.accent.resolveFrom(context))) : PebbleColors.accent,
                                 ),
                               ),
                             ),
@@ -665,7 +662,7 @@ class _ContactsPageState extends State<ContactsPage> {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      fontSize: PebbleType.body,
+                                      fontSize: touch ? 16 : PebbleType.body,
                                       fontWeight: FontWeight.w600,
                                       color: PebbleColors.text.resolveFrom(
                                         context,
@@ -679,7 +676,7 @@ class _ContactsPageState extends State<ContactsPage> {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: PebbleType.caption,
+                                        fontSize: touch ? 14 : PebbleType.caption,
                                         color: PebbleColors.textSecondary
                                             .resolveFrom(context),
                                       ),
@@ -704,6 +701,9 @@ class _ContactsPageState extends State<ContactsPage> {
                           ],
                         ),
                       );
+
+                      return DecoratedBox(decoration:BoxDecoration(border:Border(bottom:BorderSide(
+                        color:PebbleColors.border.resolveFrom(context),width:.5))),child:entry);
                     },
                   ),
                 ),

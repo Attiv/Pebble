@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:enough_mail/enough_mail.dart';
@@ -91,6 +92,31 @@ Iterable<MimePart> _walkParts(MimePart part) sync* {
   }
 }
 
+/// Binary MIME headers can contain unencoded UTF-8 read as Latin-1 by
+/// enough_mail. Older synced messages can still contain the same byte string.
+String decodeMailSubject(String value) {
+  var subject = value.replaceAll(RegExp(r'\r\n[ \t]+'), ' ');
+  if (subject.codeUnits.any((c) => c >= 0xc2 && c <= 0xf4) &&
+      subject.codeUnits.every((c) => c <= 0xff)) {
+    try {
+      subject = utf8.decode(latin1.encode(subject));
+    } on FormatException {
+      // Genuine Latin-1 text is not a valid UTF-8 byte sequence.
+    }
+  }
+  if (!subject.contains('=?') || !subject.contains('?=')) return subject;
+  try {
+    final decoded = MailCodec.decodeHeader(subject) ?? subject;
+    // Never promote line breaks hidden in encoded words to header syntax.
+    if (!decoded.contains('\uFFFD') && !decoded.contains(RegExp(r'[\r\n\x00]'))) {
+      return decoded;
+    }
+  } on FormatException {
+    // Keep malformed words readable rather than dropping the message.
+  }
+  return subject;
+}
+
 /// Parse a raw email byte slice into a ParsedMessage. Port of
 /// pebble-mail/src/parser.rs (mail-parser semantics) on enough_mail.
 ParsedMessage parseRawEmail(Uint8List raw) =>
@@ -113,7 +139,7 @@ ParsedMessage parseMimeMessage(MimeMessage message) {
 
   final inReplyTo = _idListHeader(message, 'in-reply-to');
   final referencesHeader = _idListHeader(message, 'references');
-  final subject = message.decodeSubject() ?? '';
+  final subject = decodeMailSubject(message.getHeaderValue('subject') ?? '');
 
   final fromList = _addresses(message.decodeHeaderMailAddressValue('from'));
   final fromAddress = fromList.isNotEmpty ? fromList.first.address : '';

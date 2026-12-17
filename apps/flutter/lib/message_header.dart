@@ -1,5 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import 'pebble_touch.dart';
+import 'pebble_tokens.dart';
 import 'message_reading_theme.dart';
 import 'rust_api.dart';
 
@@ -127,8 +129,8 @@ class MessageHeader extends StatelessWidget {
         hex(dark ? '#c4c4cc' : '#4c4d54'),
       ),
       _ => (
-        hex(dark ? '#392c27' : '#f8e9e2'),
-        hex(dark ? '#f3b79c' : '#a24428'),
+        PebbleTouch.wash(context, PebbleColors.accent.resolveFrom(context), .09),
+        PebbleTouch.ink(PebbleColors.accent.resolveFrom(context), PebbleTouch.wash(context, PebbleColors.accent.resolveFrom(context),.09)),
       ),
     };
     final centered = theme == MessageReadingTheme.letter;
@@ -136,14 +138,15 @@ class MessageHeader extends StatelessWidget {
     final inset = card || centered || theme == MessageReadingTheme.claude;
     final avatarSize = switch (theme) {
       MessageReadingTheme.letter => 56.0,
-      MessageReadingTheme.card => 36.0,
+      MessageReadingTheme.card => PebbleTouch.enabled ? 42.0 : 36.0,
       MessageReadingTheme.mailbox => 32.0,
       MessageReadingTheme.claude => 38.0,
       MessageReadingTheme.console || MessageReadingTheme.wechat => 40.0,
       _ => 44.0,
     };
     final avatarRadius = switch (theme) {
-      MessageReadingTheme.card || MessageReadingTheme.console => 10.0,
+      MessageReadingTheme.card => avatarSize / 2,
+      MessageReadingTheme.console => 10.0,
       MessageReadingTheme.claude => 12.0,
       MessageReadingTheme.wechat => 6.0,
       _ => avatarSize / 2,
@@ -196,7 +199,10 @@ class MessageHeader extends StatelessWidget {
         textAlign: centered ? TextAlign.center : TextAlign.start,
         style: textTheme.navLargeTitleTextStyle.copyWith(
           color: ink,
-          fontSize: theme.titleSize,
+          fontSize: PebbleTouch.enabled ? (card ? theme.titleSize + 5 : theme.titleSize + 2) : theme.titleSize,
+          height: card ? 1.24 : null,
+          fontWeight: card ? FontWeight.w600 : textTheme.navLargeTitleTextStyle.fontWeight,
+          letterSpacing: PebbleTouch.enabled && card ? -.4 : null,
           fontFamily: switch (theme) {
             MessageReadingTheme.letter => 'Georgia',
             MessageReadingTheme.claude => 'Iowan Old Style',
@@ -318,7 +324,7 @@ class MessageHeader extends StatelessWidget {
             child: Container(
               key: ValueKey('message-header-${theme.name}'),
               width: double.infinity,
-              padding: const EdgeInsets.all(20),
+              padding: EdgeInsets.symmetric(horizontal:PebbleTouch.enabled ? 16 : 24,vertical:18),
               decoration: BoxDecoration(
                 color: surface,
                 border: card || inset

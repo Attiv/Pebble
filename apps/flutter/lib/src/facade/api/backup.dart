@@ -152,3 +152,6 @@ class WebDavRequest {
           username == other.username &&
           password == other.password;
 }
+
+/// Post-commit local configuration, not a claim that a provider accepted a token.
+typedef BackupAccountReadiness = ({List<String> configuredAccountIds, int needsSignIn});

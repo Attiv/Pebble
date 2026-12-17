@@ -1,10 +1,8 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import 'pebble_touch.dart';
 import 'pebble_tokens.dart';
 
-/// Unified empty state in the legacy metrics (UI_PARITY_AUDIT.md §2.10):
-/// a 40px light-weight icon, a 14px title, a 13px secondary subtitle and
-/// an optional solid accent action.
 class PebbleEmptyState extends StatelessWidget {
   const PebbleEmptyState({
     super.key,
@@ -23,6 +21,10 @@ class PebbleEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (PebbleTouch.enabled) {
+      return Center(child: SingleChildScrollView(padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+        child: PebbleTouchState(icon: icon, title: title, detail: subtitle, actionLabel: actionLabel, onAction: onAction)));
+    }
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
@@ -31,7 +33,7 @@ class PebbleEmptyState extends StatelessWidget {
           children: [
             Icon(
               icon,
-              size: 40,
+              size: 34,
               color: PebbleColors.textSecondary.resolveFrom(context),
             ),
             const SizedBox(height: 12),
@@ -39,7 +41,8 @@ class PebbleEmptyState extends StatelessWidget {
               title,
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: PebbleType.title,
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
                 color: PebbleColors.text.resolveFrom(context),
               ),
             ),
@@ -61,7 +64,7 @@ class PebbleEmptyState extends StatelessWidget {
                   horizontal: 18,
                   vertical: 10,
                 ),
-                borderRadius: BorderRadius.circular(PebbleRadius.md),
+                borderRadius: BorderRadius.circular(PebbleRadius.control),
                 onPressed: onAction,
                 child: Text(
                   actionLabel!,

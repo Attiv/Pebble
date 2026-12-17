@@ -40,11 +40,17 @@
 		</dict>
 		<dict>
 			<key>CFBundleURLSchemes</key>
+			<array><string>com.googleusercontent.apps.$(PEBBLE_GOOGLE_IOS_CLIENT_PREFIX)</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>com.vitta.pebble</string>
 			</array>
 		</dict>
 	</array>
+	<key>PebbleGoogleClientPrefix</key>
+	<string>$(PEBBLE_GOOGLE_IOS_CLIENT_PREFIX)</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>FlutterDeepLinkingEnabled</key>

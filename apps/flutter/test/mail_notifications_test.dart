@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:io';
+import 'package:pebble/sync_mode_preferences.dart';
+import 'support/theme_preferences_fixture.dart';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -11,12 +14,18 @@ import 'mail_actions_test.dart' show FakeWritableProfile;
 const _profileChannel = MethodChannel('pebble/test-notification-profile');
 const _notificationChannel = MethodChannel('pebble/test-notifications');
 
+class _NotifyStore extends MemoryThemeStorage {
+  @override Future<bool?> getBool(String key) async=>values[key] as bool?;
+  @override Future<void> setBool(String key,bool v) async{values[key]=v;}
+}
+
 class _Actions extends ProfileMailActions {
   _Actions({
     required super.channel,
     required super.notificationChannel,
     required super.loadDirectory,
     required super.openProfile,
+    super.modePreferences,
   });
   @override
   bool get notificationsSupported => true;
@@ -243,6 +252,31 @@ void main() {
       expect(getActions().foregroundSyncEnabled, isFalse);
     },
   );
+
+  test('fresh session remembers denied opt-in without opening writer; off persists', ()async{
+    final temp=await Directory.systemTemp.createTemp('pebble-notification-choice-');
+    addTearDown(()=>temp.delete(recursive:true));
+    final store=_NotifyStore();
+    final prefs=SyncModePreferences(storage:store);
+    await prefs.save(temp.path,RealtimeMode.manual,isCurrent:()=>true);
+    _Actions controller()=>_Actions(channel:_profileChannel,notificationChannel:_notificationChannel,
+      loadDirectory:()async=>temp.path,openProfile:({required profileDir}) async=>FakeWritableProfile(),modePreferences:prefs);
+    final first=controller();
+    await first.authorize(); allowed=false;
+    expect(await first.setNotificationsEnabled(true),isFalse);
+    expect(await prefs.loadNotificationsPreference(temp.path),true);
+    expect(first.notificationPreferenceEnabled,true);expect(first.notificationsEnabled,false);
+    first.dispose();
+    final second=controller(); calls.clear();
+    expect(await second.authorize(restoreOnly:true,autoStartSync:true),false);
+    expect(second.authorized,false);expect(second.notificationPreferenceEnabled,true);expect(second.notificationsEnabled,false);
+    expect(calls.where((c)=>c.method=='requestPermission'),isEmpty);
+    allowed=true;await second.authorize();await Future<void>.delayed(const Duration(milliseconds:50));
+    expect(second.notificationsEnabled,true);
+    await second.setNotificationsEnabled(false);second.dispose();
+    final third=controller();await third.authorize(restoreOnly:true,autoStartSync:true);
+    expect(third.notificationPreferenceEnabled,false);expect(await prefs.loadNotificationsPreference(temp.path),false);third.dispose();
+  });
 
   testWidgets('permission denial stays off and can be retried', (tester) async {
     await getActions().authorize();

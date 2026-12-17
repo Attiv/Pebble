@@ -193,6 +193,8 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
   String? _oauthRequestId;
   var _oauthRequestSequence = 0;
   var _notificationsEnabled = false;
+  bool? _notificationWanted;
+  int _notificationChoiceEpoch = 0;
   var _notificationsFailed = false;
   var _notificationPermission = NotificationPermissionStatus.unknown;
   var _notificationGeneration = 0;
@@ -203,6 +205,7 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
   WritableMailProfile? _profile;
   String? _directory;
   Future<bool>? _opening;
+  bool _openingIsRestore = false;
   Timer? _timer;
   Timer? _autoBackupTimer;
   final MaintenanceScheduling _maintenanceScheduling =
@@ -241,6 +244,23 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
   bool get authorized => !_disposed && _profile != null;
   bool get editingPaused => _editingPaused;
   bool get backgroundEditingSupported => Platform.isIOS || Platform.isAndroid;
+  bool get supportsRememberedEditing => Platform.isIOS;
+
+  Future<bool> rememberEditing(String directory) async {
+    if (!supportsRememberedEditing || !authorized || _editingPaused ||
+        directory != _directory || await loadDirectory() != directory) return false;
+    return await channel.invokeMethod<bool>('rememberProfileEditing', {
+      'profileDirectory': directory,
+    }) ?? false;
+  }
+
+  Future<bool> forgetRememberedEditing(String directory) async {
+    if (!supportsRememberedEditing || await loadDirectory() != directory) return false;
+    return await channel.invokeMethod<bool>('forgetProfileEditing', {
+      'profileDirectory': directory,
+    }) ?? false;
+  }
+
 
   /// Whether sync may only run while the app is in the foreground
   /// (`resumed`). True on mobile; on desktop the window normally sits
@@ -292,18 +312,22 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
       : Platform.isAndroid
       ? 'android'
       : null;
-  bool get notificationsEnabled => _notificationsEnabled;
+  bool get notificationsEnabled => _notificationsEnabled; // active local delivery, not a saved preference
+  bool get notificationPreferenceEnabled => _notificationWanted ?? notificationsEnabled;
   bool get notificationsFailed => _notificationsFailed;
   NotificationPermissionStatus get notificationPermission =>
       _notificationPermission;
   bool get _native => Platform.isMacOS || Platform.isIOS || Platform.isAndroid;
 
-  Future<bool> setNotificationsEnabled(bool enabled) async {
+  Future<bool> setNotificationsEnabled(bool enabled) => _setNotificationsEnabled(enabled, userInitiated: true);
+
+  Future<bool> _setNotificationsEnabled(bool enabled, {required bool userInitiated}) async {
     if (_disposed || (enabled && (!authorized || !notificationsSupported))) {
       throw StateError('Mail notifications are unavailable');
     }
     final generation = _generation;
     final request = ++_notificationGeneration;
+    if (userInitiated) { _notificationChoiceEpoch++; _notificationWanted=enabled; }
     _notificationsEnabled = false;
     _notificationsFailed = false;
     _notificationPermission = NotificationPermissionStatus.unknown;
@@ -318,8 +342,14 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
           request != _notificationGeneration) {
         return false;
       }
+      final intentDirectory = _directory;
+      if (userInitiated && intentDirectory != null && modePreferences != null) {
+        try { await modePreferences!.saveNotificationsEnabled(intentDirectory, enabled); } catch (_) { /* Permission and preference are independent. */ }
+        if (_disposed || generation != _generation || request != _notificationGeneration) return false;
+      }
+      final method = !userInitiated && Platform.isIOS ? 'restoreEnabled' : 'setEnabled';
       final allowed =
-          await notificationChannel.invokeMethod<bool>('setEnabled', enabled) ??
+          await notificationChannel.invokeMethod<bool>(method, enabled) ??
           false;
       if (_disposed ||
           generation != _generation ||
@@ -328,15 +358,6 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
       }
       _notificationsEnabled = enabled && allowed;
       _notificationsFailed = enabled && !allowed;
-      final intentDirectory = _directory;
-      final intentPreferences = modePreferences;
-      if (intentDirectory != null && intentPreferences != null) {
-        unawaited(
-          intentPreferences
-              .saveNotificationsEnabled(intentDirectory, _notificationsEnabled)
-              .then((_) {}, onError: (Object _) {}),
-        );
-      }
       _syncUnattendedMaintenanceSchedule();
       if (!enabled && Platform.isMacOS) {
         unawaited(desktopBackgroundMode.setTrayAttention(false));
@@ -715,7 +736,8 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
       _scheduleForegroundSync();
       if (backgroundEditingSupported &&
           (state == AppLifecycleState.paused ||
-              state == AppLifecycleState.detached)) {
+              state == AppLifecycleState.detached ||
+              (Platform.isIOS && state == AppLifecycleState.inactive))) {
         final generation = _generation;
         _mobileLifecycleTail = _mobileLifecycleTail.then(
           (_) => _suspendMobileEditing(generation),
@@ -747,18 +769,29 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
     if (!current()) return;
     _activeWrites++;
+    var released = false;
     try {
+      final grace = Stopwatch()..start();
       for (final flush in _backgroundFlushes.toList()) {
-        if (!current() || !await flush()) return;
+        if (!current()) return;
+        // A failed autosave remains in the editor. It must not short-circuit
+        // releasing the profile when iOS is about to freeze this process.
+        try {
+          if (!Platform.isIOS) {await flush(); continue;}
+          final remaining = const Duration(seconds: 2) - grace.elapsed;
+          if (remaining <= Duration.zero) break;
+          await flush().timeout(remaining);
+        } catch (_) {}
       }
       if (!current()) return;
       _editingPaused = true;
       notifyListeners();
       await profile!.suspendProfileEditing();
+      released = true;
     } catch (_) {
-      // Keep authorization and input; an incomplete drain retains the Rust writer lease.
+      // Do not report a completed handoff if protected file work failed to pause.
     } finally {
-      if (Platform.isIOS) {
+      if (Platform.isIOS && released) {
         try {
           await channel.invokeMethod<void>('finishProfileEditingHandoff');
         } catch (_) {}
@@ -793,11 +826,9 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
       resumed = true;
       if (!current()) return;
       _editingPaused = false;
-      await _withCurrentAuthorizedProfile(directory, (profile) async {
-        if (!current()) return;
-        final unread = await profile.recoverMobileForeground();
-        if (current()) await _badge(unread);
-      });
+      // Lease transitions must never wait behind OAuth/IMAP or relay network
+      // recovery. An old completion is scoped to the captured foreground epoch.
+      unawaited(_recoverMobileServices(directory, current));
     } catch (_) {
       if (current()) {
         if (!resumed) _editingPaused = true;
@@ -811,6 +842,18 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
         _scheduleAutoBackup();
         notifyListeners();
       }
+    }
+  }
+
+  Future<void> _recoverMobileServices(String directory, bool Function() current) async {
+    try {
+      await _withCurrentAuthorizedProfile(directory, (profile) async {
+        if (!current()) return;
+        final unread = await profile.recoverMobileForeground();
+        if (current()) await _badge(unread);
+      });
+    } catch (_) {
+      if (current()) {_foregroundSyncFailed = true; notifyListeners();}
     }
   }
 
@@ -1094,7 +1137,7 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
         close();
         return;
       }
-      accounts = source.accounts;
+      accounts = source.accounts.where((a) => !a.needsReconnectAfterRestore).toList();
     }
     final ids = accounts.map((account) => account.id).toSet();
     final stopping = _syncWorkers.entries
@@ -1281,12 +1324,22 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
         StateError('Wait for the previous mail change to finish'),
       );
     }
-    final opening = _opening ??= _open(
-      ++_generation,
-      expectedDirectory,
-      restoreOnly: restoreOnly,
-      autoStartSync: autoStartSync,
-    ).whenComplete(() => _opening = null);
+    final previous = _opening;
+    if (previous != null && _openingIsRestore && !restoreOnly) {
+      return previous.then((opened) => opened
+          ? authorize(expectedDirectory: expectedDirectory)
+          : authorize(expectedDirectory: expectedDirectory, autoStartSync: autoStartSync));
+    }
+    if (previous == null) {
+      _openingIsRestore = restoreOnly;
+      _opening = _open(
+        ++_generation,
+        expectedDirectory,
+        restoreOnly: restoreOnly,
+        autoStartSync: autoStartSync,
+      ).whenComplete(() { _opening = null; _openingIsRestore = false; });
+    }
+    final opening = _opening!;
     if (expectedDirectory == null) return opening;
     return opening.then((opened) {
       if (opened && expectedDirectory != _directory) {
@@ -1308,11 +1361,15 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
     if (expectedDirectory != null && expectedDirectory != directory) {
       throw StateError('The profile changed; reopen the account list');
     }
+    if (autoStartSync && notificationsSupported) {
+      await _readNotificationChoice(generation, directory);
+      if (_disposed || generation != _generation) return false;
+    }
     var granted = false;
     WritableMailProfile? profile;
     try {
       if (_native) {
-        if (Platform.isMacOS) {
+        if (Platform.isMacOS || supportsRememberedEditing) {
           try {
             granted =
                 await channel.invokeMethod<bool>('restoreProfileEditing', {
@@ -1336,7 +1393,6 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
         if (granted) await _release(directory);
         return false;
       }
-      profile = await openProfile(profileDir: directory);
       final preferences = modePreferences;
       if (preferences != null && !_disposed && generation == _generation) {
         _syncModePreferenceStatus = SyncModePreferenceStatus.loading;
@@ -1356,6 +1412,14 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
           throw StateError('The profile changed; authorize editing again');
         }
       }
+      // Preferences may await the OS. Don't take the shared writer lease
+      // until then, and never start editing during iOS scene resignation.
+      if (_disposed || generation != _generation ||
+          (Platform.isIOS && WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed)) {
+        if (granted) await _release(directory);
+        return false;
+      }
+      profile = await openProfile(profileDir: directory);
       if (_disposed || generation != _generation) {
         profile.dispose();
         if (granted) await _release(directory);
@@ -1371,15 +1435,17 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
         _updateLifecycleObservation();
         _scheduleForegroundSync();
       }
+      if (notificationsSupported) unawaited(_restoreNotificationsPreference(generation, directory, autoStartSync));
       if (autoStartSync) {
-        unawaited(_restoreNotificationsPreference(generation, directory));
         // 角标不等同步完成：先按资料库里已存的未读数刷新一次。
         unawaited(refreshBadge());
       }
       final state = WidgetsBinding.instance.lifecycleState;
       if (backgroundEditingSupported &&
           (state == AppLifecycleState.paused ||
-              state == AppLifecycleState.detached)) {
+              state == AppLifecycleState.hidden ||
+              state == AppLifecycleState.detached ||
+              (Platform.isIOS && state == AppLifecycleState.inactive))) {
         _mobileLifecycleTail = _mobileLifecycleTail.then(
           (_) => _suspendMobileEditing(generation),
         );
@@ -2000,11 +2066,15 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
     onProgress: onProgress,
   );
 
+  Future<void> receiveInOpenEditor(String directory,String id) => _syncAccount(
+    profileDirectory:directory, accountId:id, retryOperations:false);
+
   Future<void> _syncAccount({
     required String profileDirectory,
     required String accountId,
     ValueChanged<MailboxSyncEvent>? onProgress,
     bool Function()? canStart,
+    bool retryOperations = true,
   }) async {
     final generation = _generation;
     final notificationGeneration = _notificationsEnabled
@@ -2057,7 +2127,7 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
     } finally {
       if (started && !_disposed && generation == _generation) {
         notifyListeners();
-        unawaited(retry());
+        if (retryOperations) unawaited(retry());
       }
     }
   }
@@ -2347,6 +2417,10 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  Future<Map<String,String>> gmailRelayConnection({required String directory,required PushSettings expected,required String accountId,
+      required String operation,String? flow,String? code,required bool Function() isCurrent}) => _accountSettings(directory,isCurrent,
+      (p)=>p.gmailRelayConnection(expected:expected,accountId:accountId,operation:operation,flow:flow,code:code));
+
   Future<PushWatchSync> syncPushWatches({
     required String directory,
     required PushSettings expected,
@@ -2463,7 +2537,7 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
     (profile) => profile.previewWebdavBackup(request: request),
   );
 
-  Future<bool> restoreSettingsBackup({
+  Future<BackupAccountReadiness> restoreSettingsBackup({
     required String directory,
     required BackupRestoreSnapshot snapshot,
     String? passphrase,
@@ -2478,6 +2552,12 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
       ),
     );
     if (!_disposed) {
+      // Restore stops provider workers. Reconcile now only when the user
+      // already enabled foreground sync; never start networking on restore alone.
+      if (_canRunSync) {
+        _foregroundGeneration++;
+        _scheduleForegroundSync();
+      }
       notifyListeners();
       unawaited(retry());
     }
@@ -3401,7 +3481,7 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
       close();
       throw StateError('The profile changed; authorize editing again');
     }
-    if (_disposed || generation != _generation) {
+    if (_disposed || generation != _generation || _editingPaused) {
       throw StateError('The editing session is no longer active');
     }
     _activeWrites++;
@@ -3414,6 +3494,7 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<AccountSummary> signInOAuth({
+    String? reconnectAccountId,
     required String directory,
     required OAuthProvider provider,
     required String displayName,
@@ -3455,7 +3536,9 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
           throw StateError('The profile changed');
         }
         if (!current()) throw StateError('Sign-in was cancelled');
+        if (_editingPaused || !authorized) throw StateError('Resume and unlock the editing session to finish sign-in');
         final account = await profile.finishOauthSignIn(
+          reconnectAccountId: reconnectAccountId,
           ticket: ticket!,
           callbackUrl: callback,
         );
@@ -3838,23 +3921,28 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
   ///
   /// 之前角标只在同步完成或邮件状态变更后更新，启动时若同步还没跑完，
   /// Dock/启动台角标会一直是空的。
-  Future<void> refreshBadge() async {
+  Future<void> refreshBadge({String? readOnlyDirectory}) async {
     if (!_native || _disposed) return;
-    final directory = _directory;
-    if (directory == null || !authorized) return;
+    final fromReadOnly = Platform.isIOS && readOnlyDirectory != null;
+    final directory = fromReadOnly ? readOnlyDirectory : _directory;
+    if (directory == null || (!fromReadOnly && !authorized)) return;
     try {
+      if (fromReadOnly && await loadDirectory() != directory) return;
       final counts = await loadProfileUnreadCounts(
         directory: directory,
         accountId: null,
       );
-      if (_disposed || directory != _directory) return;
+      if (_disposed ||
+          (fromReadOnly ? await loadDirectory() != directory : directory != _directory)) {
+        return;
+      }
       var total = 0;
       for (final value in counts.accounts.values) {
         total += value;
       }
       await _badge(total);
     } catch (_) {
-      // 角标失败不能影响邮件读写。
+      // Badge reconciliation must not affect mail delivery.
     }
   }
 
@@ -3867,21 +3955,34 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  Future<bool?> _readNotificationChoice(int generation, String directory) async {
+    final epoch = _notificationChoiceEpoch;
+    final stored = await modePreferences?.loadNotificationsPreference(directory).catchError((Object _) => null);
+    if (!_disposed && generation == _generation && epoch == _notificationChoiceEpoch) {
+      _notificationWanted = stored;
+      notifyListeners();
+    }
+    return stored;
+  }
+
   Future<void> _restoreNotificationsPreference(
     int generation,
     String directory,
+    bool autoStartSync,
   ) async {
     final preferences = modePreferences;
     if (preferences == null) return;
     try {
       // 从未做过选择时默认开启（2026-12-08）：新邮件要能收到通知；
       // 用户在设置里关掉后偏好会落盘，之后尊重该选择。
-      final stored = await preferences.loadNotificationsPreference(directory);
-      final enabled = stored ?? true;
+      final epoch = _notificationChoiceEpoch;
+      final stored = await _readNotificationChoice(generation, directory);
+      if (epoch != _notificationChoiceEpoch) return;
+      final enabled = stored ?? autoStartSync;
       if (!enabled || _disposed || generation != _generation || !authorized) {
         return;
       }
-      await setNotificationsEnabled(true);
+      await _setNotificationsEnabled(true, userInitiated: false);
     } catch (_) {
       // Notification restore is best-effort; sync already recovered.
     }
@@ -3905,6 +4006,8 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
     _autoBackupFailed = false;
     _autoBackupTimer?.cancel();
     _autoBackupTimer = null;
+    _notificationChoiceEpoch++;
+    _notificationWanted = null;
     _notificationsEnabled = false;
     _notificationsFailed = false;
     unawaited(_maintenanceScheduling.sync(scheduled: false));

@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'pebble_secondary.dart';
 import 'package:flutter/foundation.dart';
 
 import 'rust_api.dart';
@@ -90,7 +91,7 @@ class _MessageContactSheetState extends State<MessageContactSheet> {
           builder: (context, snapshot) {
             final contact = current ? snapshot.data : null;
             return CupertinoActionSheet(
-              title: Text(chinese ? '已保存联系人' : 'Saved contact'),
+              title: PebbleEditorHeading(chinese ? '已保存联系人' : 'Saved contact', icon: CupertinoIcons.person_crop_circle),
               message: DefaultTextStyle.merge(
                 style: TextStyle(
                   color: CupertinoColors.label.resolveFrom(context),

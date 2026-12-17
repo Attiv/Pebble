@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'pebble_secondary.dart';
 import 'shortcut_bindings.dart';
 import 'pebble_tokens.dart';
 
@@ -145,6 +146,10 @@ bool desktopShortcutContextAllowed(
               AppLifecycleState.resumed)) {
     return false;
   }
+  return desktopEditorAllowsShortcut(allowTextInput: allowTextInput);
+}
+
+bool desktopEditorAllowsShortcut({required bool allowTextInput}) {
   final editor = _focusedEditor();
   if (editor == null) return true;
   final composing = editor.widget.controller.value.composing;
@@ -216,6 +221,21 @@ class ShellKeyboardShortcuts extends StatelessWidget {
       : FocusScope(
           autofocus: true,
           onKeyEvent: (_, event) {
+            // A Mac window command, separate from the editable mail shortcuts:
+            // Control-period and punctuation in other platforms stay untouched.
+            if (!kIsWeb &&
+                defaultTargetPlatform == TargetPlatform.macOS &&
+                const SingleActivator(
+                  LogicalKeyboardKey.period,
+                  meta: true,
+                  includeRepeats: false,
+                ).accepts(event, HardwareKeyboard.instance)) {
+              if (!desktopKeyEventAllowed(context, event, allowTextInput: true)) {
+                return KeyEventResult.ignored;
+              }
+              onCommand(ShellCommand.settings);
+              return KeyEventResult.handled;
+            }
             ShellCommand? command;
             for (final candidate in ShellCommand.values) {
               if (mailShortcutAccepts(context, candidate.action, event)) {
@@ -342,7 +362,8 @@ class _ShellCommandPaletteState extends State<ShellCommandPalette> {
         }
         return KeyEventResult.handled;
       },
-      child: CupertinoPageScaffold(
+      child: PebbleWorkspacePage(
+      area: PebbleArea.device,
         navigationBar: CupertinoNavigationBar(
           middle: Text(zh ? '命令' : 'Commands'),
           trailing: CupertinoButton(
@@ -361,7 +382,7 @@ class _ShellCommandPaletteState extends State<ShellCommandPalette> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
                     child: CupertinoSearchTextField(
                       key: const ValueKey('command-query'),
                       controller: _query,
@@ -404,7 +425,7 @@ class _ShellCommandPaletteState extends State<ShellCommandPalette> {
                             ? (zh ? '没有匹配命令' : 'No matching commands')
                             : '${zh ? '已选择：' : 'Selected: '}${active!.label(zh)}',
                         style: TextStyle(
-                          fontSize: 12,
+                          fontSize: 13,
                           color: PebbleColors.textSecondary.resolveFrom(
                             context,
                           ),
@@ -437,9 +458,7 @@ class _ShellCommandPaletteState extends State<ShellCommandPalette> {
                                   child: Container(
                                     decoration: BoxDecoration(
                                       color: command == active
-                                          ? PebbleColors.accent.withValues(
-                                              alpha: 0.12,
-                                            )
+                                          ? PebbleColors.sidebarActive.resolveFrom(context)
                                           : null,
                                       borderRadius: BorderRadius.circular(
                                         PebbleRadius.control,
@@ -498,7 +517,7 @@ class _ShellCommandPaletteState extends State<ShellCommandPalette> {
                                                   ].join(' · '),
                                                   maxLines: 3,
                                                   style: TextStyle(
-                                                    fontSize: 12,
+                                                    fontSize: 13,
                                                     color: PebbleColors
                                                         .textSecondary
                                                         .resolveFrom(context),
@@ -522,7 +541,7 @@ class _ShellCommandPaletteState extends State<ShellCommandPalette> {
                                                 command.action,
                                               ),
                                               style: TextStyle(
-                                                fontSize: 12,
+                                                fontSize: 13,
                                                 color: PebbleColors
                                                     .textTertiary
                                                     .resolveFrom(context),

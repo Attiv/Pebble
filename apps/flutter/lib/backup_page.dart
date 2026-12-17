@@ -1,20 +1,45 @@
+import 'dart:typed_data';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_selector/file_selector.dart' show XTypeGroup;
 
+import 'pebble_secondary.dart';
 import 'document_files.dart';
+import 'deep_settings_layout.dart';
+import 'account_names_page.dart';
 import 'mail_actions.dart';
 import 'profile_editing_consent.dart';
 import 'pebble_form.dart';
 import 'rust_api.dart';
 
 class BackupPage extends StatefulWidget {
-  const BackupPage({super.key, required this.actions});
+  const BackupPage({
+    super.key,
+    required this.actions,
+    this.pickBackup = pickDocument,
+    this.saveBackup = saveDocument,
+  });
+  final Future<bool> Function({
+    required String name,
+    required Uint8List bytes,
+    required String directory,
+    required ProfileMailActions actions,
+    required bool Function() isCurrent,
+  })
+  saveBackup;
+  final Future<({String name, Uint8List bytes})?> Function({
+    required int maximumBytes,
+    List<XTypeGroup> types,
+  })
+  pickBackup;
   final ProfileMailActions actions;
   @override
   State<BackupPage> createState() => _BackupPageState();
 }
 
 class _BackupPageState extends State<BackupPage> {
+  BackupAccountReadiness? _restoredAccounts;
+  String _tab = 'local';
   late final _actions = widget.actions;
   final _url = TextEditingController();
   final _username = TextEditingController();
@@ -87,6 +112,7 @@ class _BackupPageState extends State<BackupPage> {
       _invalid = true;
       _preferences = null;
       _preview = null;
+      _restoredAccounts = null;
       _status = null;
       for (final controller in [
         _url,
@@ -109,6 +135,7 @@ class _BackupPageState extends State<BackupPage> {
       _invalid = true;
       _preferences = null;
       _preview = null;
+      _restoredAccounts = null;
       _status = null;
       _password.clear();
       _passphrase.clear();
@@ -157,7 +184,13 @@ class _BackupPageState extends State<BackupPage> {
     } catch (_) {
       if (_current) {
         setState(
-          () => _status = _zh ? '无法读取备份配置，请检查资料库权限后重试。' : 'Could not read backup settings. Check profile access and retry.',
+          () => _status = !_authorized
+              ? (_zh
+                    ? '未能打开可编辑的资料库。请确认已创建本机资料库、设备已解锁，且没有其他客户端正在编辑，然后重试。'
+                    : 'Could not open the profile for editing. Make sure it exists, the device is unlocked and no other client is editing it, then retry.')
+              : (_zh
+                    ? '已允许编辑，但无法读取保存的备份配置。可先重试，现有配置未更改。'
+                    : 'Could not read backup settings after editing was allowed. Retry first; the saved settings have not been changed.'),
         );
       }
     } finally {
@@ -273,6 +306,13 @@ class _BackupPageState extends State<BackupPage> {
     });
     try {
       if (await _sameProfile()) await action();
+    } on NoMailboxLoginToExport {
+      if (_current)
+        setState(
+          () => _status = _zh
+              ? '这个设备没有可导出的邮箱登录配置。请在能收发邮件的原设备导出换机备份，或关闭加密凭据选项仅备份设置。'
+              : 'No mailbox sign-ins are stored on this device. Export on the signed-in device, or disable credentials for a settings-only backup.',
+        );
     } catch (_) {
       if (_current) setState(() => _status = failure);
     } finally {
@@ -314,7 +354,30 @@ class _BackupPageState extends State<BackupPage> {
           isCurrent: () => _current,
         );
         if (!await _sameProfile()) return;
-        final saved = await saveDocument(
+        var coverage = '';
+        if (_includeCredentials) {
+          final exported = (await _actions.previewSettingsBackup(
+            directory: _directory!,
+            data: file.bytes,
+            isCurrent: () => _current,
+          )).summary;
+          if (!await _sameProfile()) return;
+          final n = exported.secretAccountCount, total = exported.accountCount;
+          coverage = _zh
+              ? ' $total 个邮箱中，$n 个包含加密登录配置。'
+              : ' $n of $total mailboxes include encrypted sign-in settings.';
+          if (n < BigInt.from(total) &&
+              !await _confirm(
+                _zh ? '部分邮箱没有登录配置' : 'Some mailboxes lack sign-in settings',
+                coverage +
+                    (_zh
+                        ? ' 缺少的邮箱仍需在新设备登录。要保存此文件吗？'
+                        : ' The rest will need sign-in on the new device. Save this file?'),
+              ))
+            return;
+          if (!await _sameProfile()) return;
+        }
+        final saved = await widget.saveBackup(
           name: file.filename,
           bytes: file.bytes,
           directory: _directory!,
@@ -324,7 +387,7 @@ class _BackupPageState extends State<BackupPage> {
         if (_current) {
           setState(() {
             _status = saved
-                ? (_zh ? '设置备份已保存。' : 'Settings backup saved.')
+                ? ((_zh ? '设置备份已保存。' : 'Settings backup saved.') + coverage)
                 : (_zh ? '已取消文件保存。' : 'File save cancelled.');
             if (saved) _passphrase.clear();
           });
@@ -336,7 +399,7 @@ class _BackupPageState extends State<BackupPage> {
 
   Future<void> _pickPreview() => _run(
     () async {
-      final selected = await pickDocument(
+      final selected = await widget.pickBackup(
         maximumBytes: 16 * 1024 * 1024,
         types: const [
           XTypeGroup(
@@ -355,6 +418,7 @@ class _BackupPageState extends State<BackupPage> {
       );
       if (_current) {
         setState(() {
+          _restoredAccounts = null;
           _preview = preview;
           _previewSource = selected.name.replaceAll(
             RegExp(r'[\x00-\x1f\x7f]'),
@@ -428,6 +492,7 @@ class _BackupPageState extends State<BackupPage> {
       );
       if (_current) {
         setState(() {
+          _restoredAccounts = null;
           _preview = preview;
           _previewSource = source;
           _restorePassphrase.clear();
@@ -462,7 +527,7 @@ class _BackupPageState extends State<BackupPage> {
           return;
         }
         setState(() => _preview = null);
-        final restoredCredentials = await _actions.restoreSettingsBackup(
+        final readiness = await _actions.restoreSettingsBackup(
           directory: _directory!,
           snapshot: preview.snapshot,
           passphrase: summary.hasEncryptedSecrets
@@ -473,18 +538,44 @@ class _BackupPageState extends State<BackupPage> {
         if (_current) {
           setState(() {
             _restorePassphrase.clear();
-            _status = restoredCredentials
-                ? (_zh
-                      ? '设置已恢复；现有连接身份及邮件保留。请检查账户状态。'
-                      : 'Settings restored; existing mailbox identities and mail retained. Review account status.')
-                : (_zh
-                      ? '设置已恢复；未恢复凭据的账户需要重新连接。'
-                      : 'Settings restored. Accounts without restored credentials need reconnecting.');
+            _restoredAccounts = readiness;
+            final ready = readiness.configuredAccountIds.length,
+                missing = readiness.needsSignIn;
+            _status = _zh
+                ? '设置已恢复。$ready 个邮箱在本机有登录配置，$missing 个需要登录。邮件正文需从服务器下载。'
+                : 'Settings restored. $ready mailboxes have local sign-in settings; $missing need sign-in. Download messages from the mail server.';
           });
         }
       },
       _zh ? '恢复未完成。请检查密码及邮箱身份，重新预览后再确认。' : 'Restore did not complete. Check the password and mailbox identities, then preview and confirm again.',
     );
+  }
+
+  Future<void> _downloadRestored() async {
+    final selected = _restoredAccounts;
+    if (selected == null || selected.configuredAccountIds.isEmpty) return;
+    await _run(() async {
+      var requested = 0, failed = 0;
+      for (final id in selected.configuredAccountIds) {
+        if (!identical(selected, _restoredAccounts) || !await _sameProfile())
+          return;
+        try {
+          await _actions.syncAccount(
+            profileDirectory: _directory!,
+            accountId: id,
+          );
+          requested++;
+        } catch (_) {
+          failed++;
+        }
+      }
+      if (_current)
+        setState(
+          () => _status = _zh
+              ? '已请求同步 $requested 个邮箱；$failed 个未能同步。若授权已过期，请按提供商提示重新登录。'
+              : 'Requested sync for $requested mailboxes; $failed did not sync. Expired provider authorizations may need sign-in.',
+        );
+    }, _zh ? '同步未完成，请在收件箱重试。' : 'Sync did not finish. Retry in the inbox.');
   }
 
   Future<void> _savePreferences() => _run(
@@ -557,353 +648,505 @@ class _BackupPageState extends State<BackupPage> {
         : 'Could not change session scheduling. Authorize again and retry.',
   );
 
-  Widget _heading(String title) => Padding(
-    padding: const EdgeInsets.only(top: 24, bottom: 12),
-    child: PebbleFormTitle(
-  title,
-),
-  );
+  String _t(String cn, String en) => _zh ? cn : en;
   Widget _field(
     String label,
-    String key,
+    String id,
     TextEditingController controller, {
     bool secret = false,
     bool connection = false,
   }) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-
-        PebbleFormField(
-  fieldKey: ValueKey(key),
-  controller: controller,
-  label: label,
-  secret: secret,
-  enabled: _ready,
-  maxLength: secret ? 65536 : 4096,
-  textDirection: TextDirection.ltr,
-  onChanged: connection
-                ? _connectionChanged
-                : (_) => setState(() => _status = null),
-),
-      ],
+    padding: const EdgeInsets.only(bottom: 10),
+    child: PebbleFormField(
+      fieldKey: ValueKey(id),
+      controller: controller,
+      label: label,
+      secret: secret,
+      enabled: _ready,
+      maxLength: secret ? 65536 : 4096,
+      textDirection: TextDirection.ltr,
+      onChanged: connection
+          ? _connectionChanged
+          : (_) => setState(() => _status = null),
     ),
   );
-  Widget _toggle(String label, bool value, ValueChanged<bool>? onChanged) =>
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          children: [
-            Expanded(child: Text(label)),
-            const SizedBox(width: 12),
-            CupertinoSwitch(value: value, onChanged: onChanged),
-          ],
-        ),
-      );
-  Widget _button(
-    String key,
-    String title,
-    VoidCallback action, {
-    bool destructive = false,
-  }) => CupertinoButton(
-    key: ValueKey(key),
-    foregroundColor: destructive
-        ? CupertinoColors.destructiveRed.resolveFrom(context)
-        : CupertinoColors.label.resolveFrom(context),
-    onPressed: _ready ? action : null,
-    child: Text(title),
+  Widget _toggle(
+    String label,
+    bool value,
+    ValueChanged<bool>? onChanged, {
+    String? hint,
+  }) => PebbleFormSwitchRow(
+    label: label,
+    subtitle: hint,
+    value: value,
+    onChanged: onChanged,
   );
-
-  @override
-  Widget build(BuildContext context) {
-    final preview = _preview;
-    final summary = preview?.summary;
-    return PopScope(
-      canPop: _allowPop || (!_busy && !_confirming && !_dirty),
-      onPopInvokedWithResult: (popped, _) {
-        if (!popped) _close();
-      },
-      child: CupertinoPageScaffold(
-        navigationBar: CupertinoNavigationBar(
-          middle: Text(_zh ? '备份与 WebDAV' : 'Backups and WebDAV'),
-          leading: CupertinoButton(
-            foregroundColor: CupertinoColors.label.resolveFrom(context),
-            padding: EdgeInsets.zero,
-            onPressed: _busy ? null : _close,
-            child: Text(_zh ? '关闭' : 'Close'),
+  Widget _button(
+    String id,
+    String title,
+    IconData icon,
+    VoidCallback f, {
+    bool primary = false,
+    bool destructive = false,
+  }) => ToolCommand(
+    id,
+    title,
+    icon,
+    _ready ? f : null,
+    primary: primary,
+    destructive: destructive,
+  );
+  Widget _encryption() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _toggle(
+        _t('包含加密登录配置', 'Include encrypted sign-ins'),
+        _includeCredentials,
+        _ready ? (v) => setState(() => _includeCredentials = v) : null,
+        hint: _t(
+          '换机时开启，带上邮箱登录配置和已保存的翻译密钥。',
+          'Enable when moving devices to include mailbox sign-ins and any saved translation key.',
+        ),
+      ),
+      if (_includeCredentials) ...[
+        const SizedBox(height: 8),
+        _field(
+          _t('备份加密密码', 'Backup encryption password'),
+          'backup-passphrase',
+          _passphrase,
+          secret: true,
+        ),
+        ToolHint(
+          _t(
+            '新设备需输入此密码。只有登录配置和翻译密钥加密，其余设置仍为 JSON。',
+            'The new device needs this password. Only sign-ins and translation keys are encrypted; other settings remain JSON.',
           ),
         ),
-        child: SafeArea(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 720),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (!_current)
-                      Text(
-                        _zh ? '原资料库或编辑会话已不可用，请关闭后重新打开。' : 'The original profile or editing session is unavailable. Close and reopen.',
-                      )
-                    else ...[
-                      if (_busy)
-                        Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Center(
-                            child: CupertinoActivityIndicator(
-                              animating:
-                                  ModalRoute.isCurrentOf(context) ?? true,
-                            ),
-                          ),
-                        ),
-                      if (_status != null)
-                        Semantics(liveRegion: true, child: Text(_status!)),
-                      if (!_loaded) ...[
-                        CupertinoButton(
-                          onPressed: _busy ? null : _load,
-                          child: Text(
-                            _zh
-                                ? '授权并读取备份配置'
-                                : 'Authorize and load backup settings',
-                          ),
-                        ),
-                        if (_authorized && _directory != null)
-                          CupertinoButton(
-                            key: const ValueKey(
-                              'forget-unreadable-backup-preferences',
-                            ),
-                            foregroundColor: CupertinoColors.destructiveRed
-                                .resolveFrom(context),
-                            onPressed: _busy
-                                ? null
-                                : _forgetUnreadablePreferences,
-                            child: Text(
-                              _zh
-                                  ? '清除无法读取的本机配置…'
-                                  : 'Clear unreadable local settings…',
-                            ),
-                          ),
-                      ] else ...[
-                        Text(
-                          _zh
-                              ? '设置备份包含账户元数据、规则、看板、备注和联系人，不含邮件正文或附件。文件上限 16 MiB。'
-                              : 'Settings backups include account metadata, rules, board data, notes and contacts. They exclude mail bodies and attachments. Maximum file size: 16 MiB.',
-                        ),
-                        _heading(
-                          _zh ? '备份内容与本机文件' : 'Backup contents and local files',
-                        ),
-                        _toggle(
-                          _zh ? '包含加密的账户凭据和翻译密钥' : 'Include encrypted account credentials and translation keys',
-                          _includeCredentials,
-                          _ready
-                              ? (value) =>
-                                    setState(() => _includeCredentials = value)
-                              : null,
-                        ),
-                        Text(
-                          _zh ? '只有凭据部分会使用备份密码加密；账户信息、联系人和看板备注仍以普通 JSON 保存。' : 'Only the credential section uses the backup password. Account metadata, contacts and board notes remain ordinary JSON.',
-                        ),
-                        if (_includeCredentials) ...[
-                          const SizedBox(height: 12),
-                          _field(
-                            _zh ? '备份加密密码' : 'Backup encryption password',
-                            'backup-passphrase',
-                            _passphrase,
-                            secret: true,
-                          ),
-                          Text(
-                            _zh ? '手动导出/上传需输入密码。保存同一目标的计划时，留空可保留已保存的加密密码。' : 'Manual export/upload requires a password. Saving a plan for the same destination can keep its saved encryption password when blank.',
-                          ),
-                        ],
-                        _button(
-                          'export-settings-backup',
-                          _zh ? '导出设置备份…' : 'Export settings backup…',
-                          _export,
-                        ),
-                        _button(
-                          'pick-settings-backup',
-                          _zh
-                              ? '选择文件并预览恢复…'
-                              : 'Choose file and preview restore…',
-                          _pickPreview,
-                        ),
-                        _heading('WebDAV'),
-                        Text(
-                          _zh ? '使用 HTTPS 备份目录，不使用代理或跟随跳转。手动上传会替换该目录中的固定备份文件。' : 'Use an HTTPS backup directory. Connections use no proxy and do not follow redirects. Manual upload replaces the fixed backup file in that directory.',
-                        ),
-                        const SizedBox(height: 12),
-                        _field(
-                          _zh ? 'HTTPS 目录地址' : 'HTTPS directory URL',
-                          'backup-webdav-url',
-                          _url,
-                          connection: true,
-                        ),
-                        _field(
-                          _zh ? '用户名' : 'Username',
-                          'backup-webdav-username',
-                          _username,
-                          connection: true,
-                        ),
-                        _field(
-                          _zh ? 'WebDAV 密码' : 'WebDAV password',
-                          'backup-webdav-password',
-                          _password,
-                          secret: true,
-                        ),
-                        Text(
-                          _zh
-                              ? '地址与用户名未变时，密码留空会保留已保存值；新目标使用新输入的密码（可为空）。已保存密码不会显示。'
-                              : 'Blank keeps the saved password only for the same URL and username. A new destination uses the newly entered password, which may be empty. Saved passwords are never displayed.',
-                        ),
-                        _button(
-                          'test-webdav-connection',
-                          _zh ? '检查 WebDAV 连接' : 'Check WebDAV connection',
-                          _testWebdav,
-                        ),
-                        _button(
-                          'upload-webdav-backup',
-                          _zh ? '上传设置备份…' : 'Upload settings backup…',
-                          _upload,
-                        ),
-                        _button(
-                          'preview-webdav-backup',
-                          _zh
-                              ? '下载并预览云端备份'
-                              : 'Download and preview remote backup',
-                          _previewWebdav,
-                        ),
-                        if (summary != null) ...[
-                          _heading(_zh ? '恢复预览' : 'Restore preview'),
-                          Text('${_zh ? '来源' : 'Source'}: $_previewSource'),
-                          Text(
-                            '${_zh ? '版本' : 'Version'} ${summary.version} · ${summary.sizeBytes} bytes',
-                          ),
-                          Text(
-                            _zh
-                                ? '账户 ${summary.accountCount}；规则 ${summary.ruleCount}；看板卡片 ${summary.kanbanCardCount}；备注 ${summary.kanbanNoteCount}；联系人 ${summary.contactCount}。'
-                                : 'Accounts ${summary.accountCount}; rules ${summary.ruleCount}; board cards ${summary.kanbanCardCount}; notes ${summary.kanbanNoteCount}; contacts ${summary.contactCount}.',
-                          ),
-                          if (summary.hasEncryptedSecrets) ...[
-                            Text(
-                              _zh
-                                  ? '包含加密凭据，备份声明的账户凭据数：${summary.secretAccountCount}。'
-                                  : 'Contains encrypted credentials. Declared credential accounts: ${summary.secretAccountCount}.',
-                            ),
-                            _field(
-                              _zh
-                                  ? '此备份的解密密码'
-                                  : 'This backup’s encryption password',
-                              'restore-backup-passphrase',
-                              _restorePassphrase,
-                              secret: true,
-                            ),
-                          ],
-                          Text(
-                            _zh
-                                ? '恢复会使用刚才预览的同一份数据，不会再次从 WebDAV 下载。规则、看板及备份携带的联系人/备注会被覆盖。'
-                                : 'Restore uses the exact previewed data without downloading from WebDAV again. Rules, board data and included contacts/notes are replaced.',
-                          ),
-                          _button(
-                            'restore-previewed-backup',
-                            _zh ? '恢复已预览的备份…' : 'Restore the previewed backup…',
-                            _restore,
-                            destructive: true,
-                          ),
-                        ],
-                        _heading(
-                          _zh
-                              ? '保存计划与前台会话'
-                              : 'Saved plan and foreground session',
-                        ),
-                        _toggle(
-                          _zh ? '保存为启用的备份计划' : 'Save an enabled backup plan',
-                          _scheduled,
-                          _ready
-                              ? (value) => setState(() => _scheduled = value)
-                              : null,
-                        ),
-                        Text(_zh ? '间隔（分钟）' : 'Interval (minutes)'),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          children: [
-                            for (final minutes in [30, 60, 180, 360, 720, 1440])
-                              Semantics(
-                                inMutuallyExclusiveGroup: true,
-                                selected: _interval == minutes,
-                                child: CupertinoButton(
-                                  key: ValueKey('backup-interval-$minutes'),
-                                  foregroundColor: CupertinoColors.label
-                                      .resolveFrom(context),
-                                  onPressed: _ready
-                                      ? () =>
-                                            setState(() => _interval = minutes)
-                                      : null,
-                                  child: Text(
-                                    '${_interval == minutes ? '✓ ' : ''}$minutes',
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                        _button(
-                          'save-backup-preferences',
-                          _zh ? '保存 WebDAV 计划' : 'Save WebDAV plan',
-                          _savePreferences,
-                        ),
-                        if (_preferences != null)
-                          _button(
-                            'forget-backup-preferences',
-                            _zh
-                                ? '忘记本机 WebDAV 配置…'
-                                : 'Forget saved WebDAV settings…',
-                            _forgetPreferences,
-                            destructive: true,
-                          ),
-                        Text(
-                          _zh
-                              ? '前台运行开关只作用于本次已授权会话，按已保存计划执行。休眠、退出或撤销编辑后停止检查，已经发出的请求可能完成。此处不提供后台上传。'
-                              : 'The run switch applies only to this authorized foreground session and uses the saved plan. Checks stop when suspended, closed or editing is revoked; dispatched requests may finish. Background upload is not provided here.',
-                        ),
-                        ValueListenableBuilder<
-                          ({bool enabled, bool running, bool failed})
-                        >(
-                          valueListenable: _actions.backupStatus,
-                          builder: (context, status, _) => Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              _toggle(
-                                _zh ? '运行本次前台会话的计划备份' : 'Run scheduled backups for this foreground session',
-                                status.enabled,
-                                _ready &&
-                                        (status.enabled ||
-                                            (_preferences?.enabled == true &&
-                                                !_preferencesDirty))
-                                    ? _setSessionBackup
-                                    : null,
-                              ),
-                              if (status.running)
-                                Text(
-                                  _zh ? '正在检查或执行计划备份…' : 'Checking or running the scheduled backup…',
-                                ),
-                              if (status.failed)
-                                Semantics(
-                                  liveRegion: true,
-                                  child: Text(
-                                    _zh ? '上次计划备份未完成，将在前台再次检查。' : 'The last scheduled backup did not complete. It will be checked again in the foreground.',
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ],
-                  ],
+      ],
+    ],
+  );
+  List<Widget> _local() => [
+    ToolTitle(
+      _t('本机文件', 'Local files'),
+      _t(
+        '换手机时选「包含加密登录配置」；只保留偏好则直接导出。',
+        'Moving devices? Include encrypted sign-ins. For preferences alone, export settings only.',
+      ),
+      icon: CupertinoIcons.archivebox,
+    ),
+    ToolSection(_t('导出备份', 'Export a backup'), [
+      _encryption(),
+      const SizedBox(height: 10),
+      _button(
+        'export-settings-backup',
+        _includeCredentials
+            ? _t('导出加密换机备份…', 'Export encrypted migration backup…')
+            : _t('仅导出设置…', 'Export settings only…'),
+        CupertinoIcons.square_arrow_up,
+        _export,
+        primary: true,
+      ),
+    ]),
+    ToolSection(_t('从文件恢复', 'Restore from a file'), [
+      _button(
+        'pick-settings-backup',
+        _t('选择备份文件…', 'Choose backup file…'),
+        CupertinoIcons.folder,
+        _pickPreview,
+      ),
+      ToolHint(
+        _t(
+          '先预览，再决定是否恢复。支持不超过 16 MiB 的 Pebble JSON 文件。',
+          'Review before restoring. Choose a Pebble JSON file up to 16 MiB.',
+        ),
+      ),
+    ]),
+    ToolHint(
+      _t(
+        '备份不含邮件正文或附件。恢复登录配置后，可从服务器下载邮件。',
+        'Backups exclude messages and attachments. After restoring sign-ins, download mail from the server.',
+      ),
+    ),
+  ];
+  List<Widget> _cloud() => [
+    ToolTitle(
+      'WebDAV',
+      _t(
+        '通过自己的 HTTPS 目录存取备份。',
+        'Use your own HTTPS directory to store backups.',
+      ),
+      icon: CupertinoIcons.cloud,
+    ),
+    ToolSection(_t('服务器连接', 'Server connection'), [
+      _field(
+        _t('HTTPS 目录地址', 'HTTPS directory'),
+        'backup-webdav-url',
+        _url,
+        connection: true,
+      ),
+      _field(
+        _t('用户名', 'Username'),
+        'backup-webdav-username',
+        _username,
+        connection: true,
+      ),
+      _field(
+        _t('WebDAV 密码', 'WebDAV password'),
+        'backup-webdav-password',
+        _password,
+        secret: true,
+        connection: true,
+      ),
+      ToolHint(
+        _t(
+          '同一目录和用户名可留空以沿用已保存密码。不使用代理或跟随重定向。',
+          'Leave the password blank for the same saved directory and user. No proxy or redirects.',
+        ),
+      ),
+      _button(
+        'test-webdav-connection',
+        _t('检查连接', 'Check connection'),
+        CupertinoIcons.link,
+        _testWebdav,
+      ),
+    ]),
+    ToolSection(_t('云端副本', 'Remote copy'), [
+      _encryption(),
+      const SizedBox(height: 8),
+      _button(
+        'upload-webdav-backup',
+        _t('上传并替换备份…', 'Upload and replace backup…'),
+        CupertinoIcons.cloud_upload,
+        _upload,
+        primary: true,
+      ),
+      _button(
+        'preview-webdav-backup',
+        _t('下载并预览…', 'Download and preview…'),
+        CupertinoIcons.cloud_download,
+        _previewWebdav,
+      ),
+    ]),
+  ];
+  String _intervalLabel(int n) {
+    if (n < 60) return _t('$n 分钟', '$n min');
+    final h = n ~/ 60;
+    return _t('$h 小时', '$h h');
+  }
+
+  List<Widget> _plan() => [
+    ToolTitle(
+      _t('定时备份', 'Backup schedule'),
+      _t(
+        '保存到 WebDAV，运行时机由你决定。',
+        'Save a WebDAV plan and control when it runs.',
+      ),
+      icon: CupertinoIcons.clock,
+    ),
+    ToolSection(_t('备份计划', 'Saved plan'), [
+      ToolFact(
+        _t('目的地', 'Destination'),
+        _url.text.trim().isEmpty
+            ? _t('尚未设置', 'Not configured')
+            : _t('当前 WebDAV 目录', 'Current WebDAV directory'),
+      ),
+      _button(
+        'edit-schedule-destination',
+        _t('编辑 WebDAV 连接', 'Edit WebDAV connection'),
+        CupertinoIcons.link,
+        () => _select('webdav'),
+      ),
+      _toggle(
+        _t('启用计划', 'Enable schedule'),
+        _scheduled,
+        _ready ? (v) => setState(() => _scheduled = v) : null,
+      ),
+      const SizedBox(height: 6),
+      ToolHint(_t('检查间隔', 'Check interval')),
+      Wrap(
+        spacing: 5,
+        runSpacing: 3,
+        children: [
+          for (final n in [30, 60, 180, 360, 720, 1440])
+            Semantics(
+              selected: n == _interval,
+              inMutuallyExclusiveGroup: true,
+              child: CupertinoButton(
+                minimumSize: const Size(44, 44),
+                key: ValueKey('backup-interval-$n'),
+                padding: const EdgeInsets.symmetric(horizontal: 9),
+                color: n == _interval
+                    ? CupertinoColors.systemFill.resolveFrom(context)
+                    : null,
+                onPressed: _ready ? () => setState(() => _interval = n) : null,
+                child: Text(
+                  _intervalLabel(n),
+                  style: TextStyle(
+                    fontWeight: n == _interval
+                        ? FontWeight.w600
+                        : FontWeight.w400,
+                    fontSize: 14,
+                    color: CupertinoColors.label.resolveFrom(context),
+                  ),
                 ),
               ),
             ),
+        ],
+      ),
+      _encryption(),
+      if (_includeCredentials)
+        ToolHint(
+          _t(
+            '同一目标的计划可留空以沿用已保存的备份密码。',
+            'For the same saved destination, a blank password keeps the existing backup password.',
+          ),
+        ),
+      const SizedBox(height: 7),
+      _button(
+        'save-backup-preferences',
+        _t('保存计划', 'Save schedule'),
+        CupertinoIcons.check_mark,
+        _savePreferences,
+        primary: true,
+      ),
+    ]),
+    ToolSection(_t('本次会话', 'This session'), [
+      ValueListenableBuilder<({bool enabled, bool running, bool failed})>(
+        valueListenable: _actions.backupStatus,
+        builder: (c, s, _) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _toggle(
+              _t('在前台运行计划', 'Run while the app is open'),
+              s.enabled,
+              _ready &&
+                      (s.enabled ||
+                          (_preferences?.enabled == true && !_preferencesDirty))
+                  ? _setSessionBackup
+                  : null,
+              hint: _t(
+                '休眠、退出或撤销编辑权限后停止。已发出的请求可能完成。',
+                'Stops on sleep, quit or revoked editing access. In-flight requests may finish.',
+              ),
+            ),
+            if (s.running) ToolHint(_t('正在检查或备份…', 'Checking or backing up…')),
+            if (s.failed)
+              Semantics(
+                liveRegion: true,
+                child: ToolHint(
+                  _t(
+                    '上次未完成，将在前台再次检查。',
+                    'Last run did not finish. It will retry in the foreground.',
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+      if (_preferences != null)
+        _button(
+          'forget-backup-preferences',
+          _t('移除本机 WebDAV 配置…', 'Remove saved WebDAV settings…'),
+          CupertinoIcons.trash,
+          _forgetPreferences,
+          destructive: true,
+        ),
+    ]),
+  ];
+  List<Widget> _receipt(BackupSummary s) => [
+    ToolTitle(
+      _t('恢复预览', 'Review backup'),
+      _t('先对照文件中的邮箱与登录配置。此时尚未更改本机。', 'Review the mailboxes and sign-ins. Nothing on this device has changed yet.'),
+      icon: CupertinoIcons.doc_text_search,
+    ),
+    ToolSection(_t('备份内容', 'File contents'), [
+      ToolFact(_t('来源', 'Source'), _previewSource ?? ''),
+      ToolFact(
+        _t('文件', 'File'),
+        'v${s.version} · ${(s.sizeBytes / 1024).toStringAsFixed(1)} KB',
+      ),
+      ToolFact(_t('邮箱', 'Mailboxes'), '${s.accountCount}'),
+      ToolFact(
+        _t('联系人 / 规则', 'Contacts / rules'),
+        '${s.contactCount} / ${s.ruleCount}',
+      ),
+      if (s.kanbanCardCount > 0 || s.kanbanNoteCount > 0)
+        ToolFact(
+          _t('看板卡片 / 备注', 'Board cards / notes'),
+          '${s.kanbanCardCount} / ${s.kanbanNoteCount}',
+        ),
+    ]),
+    ToolSection(_t('登录与迁移', 'Mailbox sign-ins'), [
+      if (s.accountCount > 0)
+        ToolHint(
+          !s.hasEncryptedSecrets
+              ? _t(
+                  '仅有设置，不含收发配置或登录凭据。若旧设备仍可收发，请从旧设备导出加密换机备份。',
+                  'Settings only: no mail server settings or sign-ins. Export a credential-inclusive backup from the signed-in device.',
+                )
+              : _t(
+                  '文件声明 ${s.accountCount} 个邮箱中有 ${s.secretAccountCount} 个包含加密登录配置。服务商仍可能要求重新授权。',
+                  'The file declares encrypted sign-ins for ${s.secretAccountCount} of ${s.accountCount} mailboxes. The provider may still require authorization.',
+                ),
+        ),
+      if (s.hasEncryptedSecrets) ...[
+        const SizedBox(height: 10),
+        _field(
+          _t('此备份的解密密码', 'This backup’s encryption password'),
+          'restore-backup-passphrase',
+          _restorePassphrase,
+          secret: true,
+        ),
+      ],
+    ]),
+    ToolHint(
+      _t(
+        '恢复使用刚预览的副本，会覆盖规则、看板及文件中的联系人和备注，不会导入或删除邮件。',
+        'Restores this exact copy, replacing rules, boards and any included contacts and notes. It does not import or delete mail.',
+      ),
+    ),
+    const SizedBox(height: 8),
+    _button(
+      'restore-previewed-backup',
+      _t('确认恢复…', 'Review and restore…'),
+      CupertinoIcons.arrow_counterclockwise,
+      _restore,
+      primary: true,
+    ),
+    _button(
+      'dismiss-backup-preview',
+      _t('返回，不恢复', 'Back without restoring'),
+      CupertinoIcons.chevron_back,
+      () => _select(_tab),
+    ),
+  ];
+  void _select(String section) {
+    if (!_ready) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _tab = section;
+      if (_preview != null) {
+        _preview = null;
+        _previewSource = null;
+        _restorePassphrase.clear();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final busy = _busy || _confirming, summary = _preview?.summary;
+    final items = <ToolDestination>[
+      (
+        id: 'local',
+        label: _t('本机文件', 'Local files'),
+        icon: CupertinoIcons.folder,
+      ),
+      (id: 'webdav', label: 'WebDAV', icon: CupertinoIcons.cloud),
+      (
+        id: 'schedule',
+        label: _t('定时备份', 'Schedule'),
+        icon: CupertinoIcons.clock,
+      ),
+    ];
+    return PopScope(
+      canPop: _allowPop || (!busy && !_dirty),
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) _close();
+      },
+      child: PebbleWorkspacePage(
+        area: PebbleArea.library,
+        navigationBar: CupertinoNavigationBar(
+          middle: Text(_t('备份与 WebDAV', 'Backups and WebDAV')),
+          leading: CupertinoButton(
+            padding: EdgeInsets.zero,
+            onPressed: busy ? null : _close,
+            child: Text(_t('关闭', 'Close')),
+          ),
+        ),
+        child: ToolWorkspace(
+          items: items,
+          selected: _tab,
+          contentKey: summary != null ? 'preview' : _tab,
+          navLabel: _t('备份与恢复', 'Backup and restore'),
+          onSelect: _ready ? _select : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (busy)
+                Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: CupertinoActivityIndicator(animating: ModalRoute.isCurrentOf(context)??true),
+                ),
+              if (!_current)
+                ToolHint(
+                  _t(
+                    '原资料库或编辑会话已不可用，请关闭后重新打开。',
+                    'The original profile or editing session is unavailable. Close and reopen.',
+                  ),
+                )
+              else ...[
+                if (_status != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: PebbleFormStatus(_status!),
+                  ),
+                if (_restoredAccounts?.configuredAccountIds.isNotEmpty ==
+                        true &&
+                    _ready)
+                  _button(
+                    'download-restored-mail',
+                    _t('下载已配置邮箱的邮件', 'Download mail for configured mailboxes'),
+                    CupertinoIcons.cloud_download,
+                    _downloadRestored,
+                  ),
+                if ((_restoredAccounts?.needsSignIn ?? 0) > 0 && _ready)
+                  _button(
+                    'manage-restored-logins',
+                    _t('管理仍需登录的邮箱', 'Manage mailboxes that need sign-in'),
+                    CupertinoIcons.person_crop_circle,
+                    () {
+                      Navigator.of(c).push(
+                        CupertinoPageRoute<void>(
+                          builder: (_) => AccountNamesPage(actions: _actions),
+                        ),
+                      );
+                    },
+                  ),
+                if (!_loaded) ...[
+                  ToolTitle(
+                    _t('备份与恢复', 'Backup and restore'),
+                    _t(
+                      '请先授权本机资料库。',
+                      'Allow editing of this profile to continue.',
+                    ),
+                    icon: CupertinoIcons.lock,
+                  ),
+                  ToolCommand(
+                    'authorize-backup',
+                    _t('授权并读取备份配置', 'Authorize and load backup settings'),
+                    CupertinoIcons.lock_open,
+                    busy ? null : _load,
+                    primary: true,
+                  ),
+                  if (_authorized && _directory != null)
+                    ToolCommand(
+                      'forget-unreadable-backup-preferences',
+                      _t('清除无法读取的本机配置…', 'Clear unreadable local settings…'),
+                      CupertinoIcons.trash,
+                      busy ? null : _forgetUnreadablePreferences,
+                      destructive: true,
+                    ),
+                ] else if (summary != null)
+                  ..._receipt(summary)
+                else if (_tab == 'webdav')
+                  ..._cloud()
+                else if (_tab == 'schedule')
+                  ..._plan()
+                else
+                  ..._local(),
+              ],
+            ],
           ),
         ),
       ),

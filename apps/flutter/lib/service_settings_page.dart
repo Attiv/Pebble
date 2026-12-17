@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import 'pebble_secondary.dart';
+import 'deep_settings_layout.dart';
 import 'mail_actions.dart';
 import 'pebble_form.dart';
 import 'pebble_tokens.dart';
@@ -652,6 +654,7 @@ class _ServiceSettingsPageState extends State<ServiceSettingsPage> {
     }
     return PebbleFormBody(
       children: [
+              ToolTitle(widget.ai?(_zh?'写作助手':'Writing assistant'):(_zh?'邮件翻译':'Mail translation'), widget.ai?(_zh?'选择提供商，连接用于摘要的模型。':'Connect the provider and model used for summaries.'):(_zh?'配置提供商与语言；保存后才影响邮件阅读器。':'Choose a provider and language. Save to apply to the reader.'),icon:CupertinoIcons.slider_horizontal_3),
         if (!_loaded) ...[
           _banner(
             _Notice(
@@ -673,6 +676,22 @@ class _ServiceSettingsPageState extends State<ServiceSettingsPage> {
           PebbleFormGroup(
             title: _zh ? '服务' : 'Service',
             children: [
+              PebbleFormSwitchRow(
+                label: _zh ? '启用此服务' : 'Enable this service',
+                subtitle: widget.ai
+                    ? (_zh ? '关闭后摘要不再可用。' : 'Summaries are unavailable while off.')
+                    : (_zh ? '关闭后翻译不再可用。' : 'Translation is unavailable while off.'),
+                value: _enabled,
+                onChanged: _ready
+                    ? (value) => setState(() {
+                        _enabled = value;
+                        _touch();
+                      })
+                    : null,
+              ),
+            ],
+          ),
+          PebbleFormGroup(title:_zh?'连接提供商':'Provider connection',children:[
               _chipField(
                 label: _zh ? '服务类型' : 'Provider',
                 hint: _zh
@@ -689,19 +708,6 @@ class _ServiceSettingsPageState extends State<ServiceSettingsPage> {
                           : null,
                     ),
                 ],
-              ),
-              PebbleFormSwitchRow(
-                label: _zh ? '启用此服务' : 'Enable this service',
-                subtitle: widget.ai
-                    ? (_zh ? '关闭后摘要不再可用。' : 'Summaries are unavailable while off.')
-                    : (_zh ? '关闭后翻译不再可用。' : 'Translation is unavailable while off.'),
-                value: _enabled,
-                onChanged: _ready
-                    ? (value) => setState(() {
-                        _enabled = value;
-                        _touch();
-                      })
-                    : null,
               ),
               if (_provider != 'deepl')
                 PebbleFormField(
@@ -1008,7 +1014,8 @@ class _ServiceSettingsPageState extends State<ServiceSettingsPage> {
     onPopInvokedWithResult: (didPop, _) {
       if (!didPop) unawaited(_close());
     },
-    child: CupertinoPageScaffold(
+    child: PebbleWorkspacePage(
+      area: PebbleArea.device,
       navigationBar: CupertinoNavigationBar(
         automaticallyImplyLeading: false,
         leading: CupertinoButton(

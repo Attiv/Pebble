@@ -69,6 +69,7 @@ class OAuthWriter extends FakeWritableProfile {
 
   @override
   Future<AccountSummary> finishOauthSignIn({
+    String? reconnectAccountId,
     required OAuthSignInTicket ticket,
     String? callbackUrl,
   }) async {

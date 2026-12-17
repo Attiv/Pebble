@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pebble/mail_actions.dart';
+import 'package:pebble/mail_editing_settings.dart';
 import 'package:pebble/push_settings_page.dart';
 import 'package:pebble/rust_api.dart';
 
@@ -10,6 +11,13 @@ class FakePushActions extends ProfileMailActions {
   var _authorized = false;
   var failSave = false;
   var saves = 0;
+  var editRequests = 0;
+  var rejectEditing = false;
+  void revokeEditing() {
+    _authorized = false;
+    notifyListeners();
+  }
+
   var registrations = 0;
   var watchSyncs = 0;
   var removals = 0;
@@ -91,8 +99,14 @@ class FakePushActions extends ProfileMailActions {
   }
 
   @override
-  Future<bool> authorize({String? expectedDirectory, bool restoreOnly = false, bool autoStartSync = false}) async {
+  Future<bool> authorize({
+    String? expectedDirectory,
+    bool restoreOnly = false,
+    bool autoStartSync = false,
+  }) async {
     if (restoreOnly) return _authorized;
+    editRequests++;
+    if (rejectEditing) return false;
     _authorized = true;
     notifyListeners();
     return true;
@@ -131,6 +145,128 @@ class FakePushActions extends ProfileMailActions {
 }
 
 void main() {
+  testWidgets(
+    'Gmail beta entry and lookups never request full library editing',
+    (t) async {
+      final actions = FakePushActions();
+      addTearDown(actions.dispose);
+      await t.pumpWidget(
+        CupertinoApp(
+          home: PushSettingsPage(
+            actions: actions,
+            gmailBetaSupported: true,
+            loadGmailAccounts: () async =>
+                (directory: '/synthetic/profile', accounts: <AccountSummary>[]),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Allow editing this profile?'), findsNothing);
+      await t.tap(find.byKey(const ValueKey('open-gmail-invite-beta')));
+      await t.pumpAndSettle();
+      expect(find.text('Gmail alerts beta'), findsOneWidget);
+      expect(
+        find.text('There are no Gmail accounts in this library.'),
+        findsOneWidget,
+      );
+      expect(actions.editRequests, 0);
+      expect(actions.authorized, false);
+    },
+  );
+
+  testWidgets(
+    'ordinary push asks only on deliberate edit, respects cancel, rejection, revoke and new session',
+    (t) async {
+      final actions = FakePushActions();
+      addTearDown(actions.dispose);
+      Future<void> show(ProfileMailActions a) async {
+        await t.pumpWidget(
+          CupertinoApp(
+            key: ObjectKey(a),
+            home: PushSettingsPage(actions: a),
+          ),
+        );
+        await t.pumpAndSettle();
+      }
+
+      final manage = find.byKey(const ValueKey('manage-ordinary-push'));
+      final prompt = find.text('Allow editing this profile?');
+      Future<void> choose(String name) async {
+        await t.tap(manage);
+        await t.pumpAndSettle();
+        expect(prompt, findsOneWidget);
+        await t.tap(find.text(name));
+        await t.pumpAndSettle();
+      }
+
+      await show(actions);
+      expect(prompt, findsNothing);
+      await choose('Cancel');
+      expect(actions.editRequests, 0);
+      actions.rejectEditing = true;
+      await choose('Allow editing');
+      expect(actions.editRequests, 1);
+      expect(actions.authorized, false);
+      expect(find.textContaining('Editing could not start'), findsOneWidget);
+      actions.rejectEditing = false;
+      await choose('Allow editing');
+      expect(actions.editRequests, 2);
+      await t.pumpWidget(const CupertinoApp(home: SizedBox()));
+      await show(actions);
+      expect(prompt, findsNothing);
+      expect(actions.editRequests, 2);
+      actions.revokeEditing();
+      await t.pumpAndSettle();
+      expect(prompt, findsNothing);
+      expect(manage, findsOneWidget);
+      expect(find.byKey(const ValueKey('save-push-settings')), findsNothing);
+      final next = FakePushActions();
+      addTearDown(next.dispose);
+      await show(next);
+      expect(prompt, findsNothing);
+      expect(next.editRequests, 0);
+    },
+  );
+
+  testWidgets(
+    'real mobile Settings navigation does not request editing on entry',
+    (t) async {
+      final actions = FakePushActions();
+      addTearDown(actions.dispose);
+      t.view.physicalSize = const Size(390, 844);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      await t.pumpWidget(
+        CupertinoApp(
+          home: MailEditingSettings(
+            actions: actions,
+            loadAccounts: () async => [],
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('Allow editing this profile?'), findsNothing);
+      expect(actions.editRequests, 0);
+      final catalog = find.byKey(const ValueKey('settings-chapter-alerts'));
+      await t.ensureVisible(catalog);
+      await t.tap(catalog);
+      await t.pumpAndSettle();
+      expect(find.text('Allow editing this profile?'), findsNothing);
+      final push = find.byKey(const ValueKey('open-push-settings'));
+      await t.scrollUntilVisible(push, 180);
+      await t.tap(push);
+      await t.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('manage-ordinary-push')),
+        findsOneWidget,
+      );
+      expect(find.text('Allow editing this profile?'), findsNothing);
+      expect(actions.editRequests, 0);
+    },
+  );
+
   testWidgets('push settings load and save through the authorized profile', (
     tester,
   ) async {
@@ -139,6 +275,9 @@ void main() {
     await tester.pumpWidget(
       CupertinoApp(home: PushSettingsPage(actions: actions)),
     );
+    await tester.pumpAndSettle();
+    expect(find.text('Allow editing this profile?'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('manage-ordinary-push')));
     await tester.pumpAndSettle();
     expect(find.text('Allow editing this profile?'), findsOneWidget);
     await tester.tap(find.text('Allow editing'));
@@ -174,6 +313,9 @@ void main() {
       CupertinoApp(home: PushSettingsPage(actions: actions)),
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('manage-ordinary-push')));
+    await tester.pumpAndSettle();
+    expect(find.text('Allow editing this profile?'), findsOneWidget);
     await tester.tap(find.text('Allow editing'));
     await tester.pumpAndSettle();
     const changed = 'https://retry.example.test';
@@ -210,6 +352,9 @@ void main() {
       CupertinoApp(home: PushSettingsPage(actions: actions)),
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('manage-ordinary-push')));
+    await tester.pumpAndSettle();
+    expect(find.text('Allow editing this profile?'), findsOneWidget);
     await tester.tap(find.text('Allow editing'));
     await tester.pumpAndSettle();
     expect(
@@ -262,6 +407,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('manage-ordinary-push')));
+    await tester.pumpAndSettle();
+    expect(find.text('允许编辑此资料库？'), findsOneWidget);
     await tester.tap(find.text('允许编辑'));
     await tester.pumpAndSettle();
     final url = find.byKey(const ValueKey('push-server-url'));
@@ -324,6 +472,9 @@ void main() {
         CupertinoApp(home: PushSettingsPage(actions: actions)),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('manage-ordinary-push')));
+      await tester.pumpAndSettle();
+      expect(find.text('Allow editing this profile?'), findsOneWidget);
       await tester.tap(find.text('Allow editing'));
       await tester.pumpAndSettle();
       final register = find.byKey(const ValueKey('register-push-device'));

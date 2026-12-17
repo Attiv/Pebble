@@ -6,6 +6,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' show SelectableText;
 
+import 'pebble_secondary.dart';
 import 'mail_actions.dart';
 import 'profile_editing_consent.dart';
 import 'pebble_form.dart';
@@ -143,7 +144,7 @@ class _AssistantPageState extends State<AssistantPage> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 600),
           child: CupertinoActionSheet(
-            title: Text(_zh ? '写作操作' : 'Writing action'),
+            title: PebbleEditorHeading(_zh ? '写作操作' : 'Writing action',icon:CupertinoIcons.pencil),
             actions: [
               for (final action in AssistantAction.values)
                 CupertinoActionSheetAction(
@@ -330,7 +331,8 @@ class _AssistantPageState extends State<AssistantPage> {
       child: Focus(
         autofocus: desktopCommandsSupported,
         onKeyEvent: (_, event) => _assistantKey(event),
-        child: CupertinoPageScaffold(
+        child: PebbleWorkspacePage(
+      area: PebbleArea.mail,
           navigationBar: CupertinoNavigationBar(
             automaticallyImplyLeading: false,
             leading: CupertinoButton(
@@ -354,6 +356,7 @@ class _AssistantPageState extends State<AssistantPage> {
                 child: ListView(
                   padding: const EdgeInsets.all(20),
                   children: [
+              const PebbleRouteIntro('按当前任务处理邮件或选中的文本。', 'Work with a message or the selected text.', inset: false),
                     if (_invalid)
                       Text(
                         _zh ? '编辑权限或邮件范围已变更，输入和结果已清空。请关闭。' : 'Editing access or message scope changed. Input and results were cleared. Close this page.',
@@ -461,7 +464,8 @@ class _AssistantPageState extends State<AssistantPage> {
   enabled: _ready,
   onChanged: (_) => setState(() => _result = null),
 ),
-                    CupertinoButton.filled(
+                    pebblePrimaryButton(
+                      context,
                       key: const ValueKey('run-assistant'),
                       onPressed: _ready ? _run : null,
                       child: Text(_zh ? '预览结果' : 'Preview result'),

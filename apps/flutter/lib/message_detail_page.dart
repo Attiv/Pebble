@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/material.dart' show SelectableText;
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'pebble_secondary.dart';
+import 'pebble_touch.dart';
 import 'attachment_export.dart';
 import 'board_note_editor.dart';
 import 'mail_actions.dart';
@@ -642,7 +644,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
             maxHeight: MediaQuery.sizeOf(context).height * .85,
           ),
           child: CupertinoActionSheet(
-            title: Text(chinese ? '添加到看板' : 'Add to board'),
+            title: PebbleEditorHeading(chinese ? '添加到看板' : 'Add to board',icon:CupertinoIcons.envelope),
             message: Text(
               chinese ? '仅保存本地看板卡片，不会移动或修改邮件。' : 'Saves a local board card without moving or changing the email.',
             ),
@@ -999,7 +1001,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
               return ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 600),
                 child: CupertinoActionSheet(
-                  title: Text(title),
+                  title: PebbleEditorHeading(title,icon:CupertinoIcons.envelope),
                   message: Text(
                     chinese ? '点按地址以复制。' : 'Tap an address to copy it.',
                   ),
@@ -1147,7 +1149,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
           return ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 600),
             child: CupertinoActionSheet(
-              title: Text(chinese ? '阅读样式' : 'Reading appearance'),
+              title: PebbleEditorHeading(chinese ? '阅读样式' : 'Reading appearance',icon:CupertinoIcons.envelope),
               message: Text(
                 preferences == null
                     ? (chinese
@@ -1894,20 +1896,21 @@ extension on _MessageDetailPageState {
     return CupertinoButton(
       key: key,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      minimumSize: const Size(0, 30),
-      borderRadius: BorderRadius.circular(PebbleRadius.pill),
+      minimumSize: Size.square(PebbleTouch.target),
+      color:PebbleColors.sunken.resolveFrom(context),
+      borderRadius: BorderRadius.circular(PebbleRadius.control),
       onPressed: onPressed,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 14, color: foreground),
+          Icon(icon, size: PebbleTouch.enabled?17:14, color: foreground),
           const SizedBox(width: 5),
           Flexible(
             child: Text(
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: PebbleType.body, color: foreground),
+              style: TextStyle(fontSize: PebbleTouch.enabled?15:PebbleType.body, color: foreground),
             ),
           ),
         ],
@@ -1934,7 +1937,7 @@ extension on _MessageDetailPageState {
     }) {
       return CupertinoButton(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        minimumSize: const Size(0, 32),
+        minimumSize: Size.square(PebbleTouch.target),
         borderRadius: BorderRadius.circular(PebbleRadius.control),
         onPressed: onPressed,
         child: Icon(
@@ -1955,7 +1958,7 @@ extension on _MessageDetailPageState {
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
-      child: Row(
+      child: Wrap(crossAxisAlignment:WrapCrossAlignment.center,
         children: [
           if (widget.onCompose != null) ...[
             button(
@@ -2031,8 +2034,7 @@ extension on _MessageDetailPageState {
   }
 }
 
-/// Neutral pill chip for the reader controls row (same metrics as the
-/// mailbox toolbar chips).
+/// Keep secondary actions visually quieter than the reply controls.
 Widget _controlsChip(
   BuildContext context, {
   Key? key,
@@ -2044,8 +2046,8 @@ Widget _controlsChip(
   return CupertinoButton(
     key: key,
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-    minimumSize: const Size(0, 30),
-    borderRadius: BorderRadius.circular(PebbleRadius.pill),
+    minimumSize: Size(0, PebbleTouch.target),
+    borderRadius: BorderRadius.circular(PebbleRadius.control),
     onPressed: onPressed,
     child: Row(
       mainAxisSize: MainAxisSize.min,

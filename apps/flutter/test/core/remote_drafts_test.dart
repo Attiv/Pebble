@@ -130,7 +130,7 @@ void main() {
             'labelIds': ['DRAFT'],
             'payload': {
               'headers': [
-                {'name': 'Subject', 'value': 'Hello'},
+                {'name': 'Subject', 'value': 'Hello =?GB2312?B?1tDOxA==?='},
                 {'name': 'To', 'value': 'a@example.invalid'},
               ],
             },
@@ -139,7 +139,7 @@ void main() {
       });
       final page = await gmailRemoteDraftPage(provider, null);
       expect(page.drafts, hasLength(1));
-      expect(page.drafts.single.subject, 'Hello');
+      expect(page.drafts.single.subject, 'Hello 中文');
       expect(page.drafts.single.to, ['a@example.invalid']);
       expect(page.nextPage, isNull);
     });

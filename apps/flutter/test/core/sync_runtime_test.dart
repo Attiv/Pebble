@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -204,6 +205,46 @@ void main() {
       runtime.networkOnline(worker),
       throwsA(isA<MailValidationError>()),
     );
+  });
+
+  test('manual sync during a timer-driven IMAP pass survives the previous timeout', () async {
+    final polling = Completer<void>();
+    final release = Completer<void>();
+    final phases = <String>[];
+    final runtime = SyncRuntimeService(
+      store: store,
+      connector: connector,
+      attachmentsDir: dir.path,
+      passExecutor: (id, phase, handler) async {
+        phases.add(phase);
+        handler.onProgress(id, 'started', phase);
+        if (phase == 'poll' && !polling.isCompleted) {
+          polling.complete();
+          await release.future;
+        }
+        handler.onProgress(id, 'completed', phase);
+        return true;
+      },
+    );
+    final reserved = await runtime.startSync(accountId, 15);
+    final worker = MailSyncWorker(
+      accountId: accountId,
+      interval: const Duration(milliseconds: 25),
+      control: reserved.control,
+    );
+    final run = runtime.runSync(worker, (_) => true);
+    try {
+      await polling.future.timeout(const Duration(seconds: 2));
+      final manual = runtime.triggerSync(worker);
+      await Future<void>.delayed(Duration.zero);
+      release.complete();
+      expect(await manual.timeout(const Duration(seconds: 1)), 0);
+      expect(phases.take(3), ['initial', 'poll', 'manual']);
+    } finally {
+      if (!release.isCompleted) release.complete();
+      await worker.stop();
+      await run;
+    }
   });
 
   test('folder selection keeps the inbox and deletes deselected mail', () {

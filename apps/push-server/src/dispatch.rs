@@ -18,6 +18,8 @@ pub struct WakeupSignal {
     pub provider: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gmail_preview_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +41,23 @@ struct CachedToken {
 ///   pure silent pushes while waking `UNNotificationServiceExtension` to fetch
 ///   and decrypt the new mail locally.
 pub fn build_apns_payload(signal: &WakeupSignal) -> serde_json::Value {
+    // An old/no-detail delivery remains the same generic alert. The rich
+    // opt-in path gives the iPhone a wakeup, never message text or counts.
+    if signal.provider == "gmail-beta" {
+        let opaque = signal.gmail_preview_id.as_ref().filter(|id|
+            !id.is_empty() && id.len() <= 128 &&
+                id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+        if let Some(id) = opaque.filter(|_| signal.account_id.len() == 64 &&
+            signal.account_id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) {
+            return serde_json::json!({"aps": {
+                "alert": {"title": "Pebble", "loc-key": "NEW_MAIL_FALLBACK_TITLE"},
+                "mutable-content": 1, "sound": "default"
+            }, "pebble_gmail_beta": {"v":1, "slot":signal.account_id, "message": id}});
+        }
+        return serde_json::json!({"aps": {
+            "alert": {"loc-key": "NEW_MAIL_FALLBACK_TITLE"}, "sound": "default"
+        }});
+    }
     serde_json::json!({
         "aps": {
             "alert": {
@@ -90,11 +109,17 @@ pub fn build_fcm_payload(push_token: &str, signal: &WakeupSignal) -> serde_json:
 
 pub struct PushDispatcher {
     http: reqwest::Client,
+    apns_http: reqwest::Client,
     apns: Option<ApnsConfig>,
     fcm: Option<FcmConfig>,
     apns_jwt_cache: Mutex<Option<CachedToken>>,
     fcm_token_cache: Mutex<Option<CachedToken>>,
+    #[cfg(test)] pub(crate) gmail_fixture: Option<Mutex<Vec<serde_json::Value>>>,
     recent_sends: Mutex<HashMap<(String, String), Instant>>,
+}
+
+fn apns_transport() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().https_only(true).http2_prior_knowledge().timeout(Duration::from_secs(20))
 }
 
 impl PushDispatcher {
@@ -103,12 +128,16 @@ impl PushDispatcher {
             .timeout(Duration::from_secs(15))
             .build()
             .map_err(|e| format!("Failed to build push HTTP client: {e}"))?;
+        let apns_http = apns_transport()
+            .build().map_err(|_| "Failed to build APNs HTTP/2 client".to_string())?;
         Ok(Self {
             http,
+            apns_http,
             apns,
             fcm,
             apns_jwt_cache: Mutex::new(None),
             fcm_token_cache: Mutex::new(None),
+            #[cfg(test)] gmail_fixture:None,
             recent_sends: Mutex::new(HashMap::new()),
         })
     }
@@ -141,6 +170,17 @@ impl PushDispatcher {
             return DispatchOutcome::Coalesced;
         }
 
+        self.send_and_record(db,device,signal).await
+    }
+
+    /// Gmail serializes durable per-grant cursor work; a failed send must not be mistaken for coalesced success.
+    pub async fn dispatch_gmail(&self,db:&Arc<PushDb>,device:&DeviceRecord,signal:&WakeupSignal)->DispatchOutcome {
+        #[cfg(test)] if let Some(out)=&self.gmail_fixture {
+            out.lock().await.push(build_apns_payload(signal));return DispatchOutcome::Sent;
+        }
+        self.send_and_record(db,device,signal).await
+    }
+    async fn send_and_record(&self,db:&Arc<PushDb>,device:&DeviceRecord,signal:&WakeupSignal)->DispatchOutcome {
         let outcome = match device.platform {
             PushPlatform::Ios => self.send_apns(device, signal).await,
             PushPlatform::Android => self.send_fcm(device, signal).await,
@@ -148,16 +188,12 @@ impl PushDispatcher {
 
         if outcome == DispatchOutcome::Unregistered {
             info!(
-                "Removing stale unregistered {} device {}",
-                device.platform.as_str(),
-                device.device_id
+                "Removing stale unregistered {} device", device.platform.as_str()
             );
             let _ = db.delete_device(&device.device_id);
         } else if let DispatchOutcome::Failed(ref err) = outcome {
             warn!(
-                "Failed to dispatch {} push to {}: {err}",
-                device.platform.as_str(),
-                device.device_id
+                "Failed to dispatch {} push: {err}", device.platform.as_str()
             );
         }
 
@@ -197,23 +233,34 @@ impl PushDispatcher {
         let url = format!("{host}/3/device/{}", device.push_token);
         let payload = build_apns_payload(signal);
 
-        let resp = match self
-            .http
+        let mut request = self
+            .apns_http
             .post(&url)
             .header("authorization", format!("bearer {jwt}"))
             .header("apns-topic", &device.bundle_id)
             .header("apns-push-type", "alert")
-            .header("apns-priority", "10")
-            .json(&payload)
+            .header("apns-priority", "10");
+        if matches!(signal.provider.as_str(),"gmail"|"gmail-beta") {
+            use sha2::{Digest,Sha256};
+            request=request.header("apns-expiration",(now_timestamp()+60).to_string())
+             .header("apns-collapse-id",hex::encode(Sha256::digest(signal.account_id.as_bytes())));
+        }
+        let resp=match request.json(&payload)
             .send()
             .await
         {
             Ok(r) => r,
-            Err(e) => return DispatchOutcome::Failed(format!("APNs network error: {e}")),
+            Err(e) => {
+                // A reqwest Display error includes the /3/device/<token> URL.
+                // Keep a bounded diagnosis, never that URL or any token.
+                let phase = if e.is_timeout() { "timeout" } else if e.is_connect() { "connection/TLS" } else { "HTTP/2 transport" };
+                return DispatchOutcome::Failed(format!("APNs network error: {phase}"));
+            }
         };
 
         let status = resp.status();
         if status.is_success() {
+            info!("APNs accepted notification");
             return DispatchOutcome::Sent;
         }
         let body = resp.text().await.unwrap_or_default();
@@ -304,5 +351,20 @@ impl PushDispatcher {
         } else {
             DispatchOutcome::Failed(format!("FCM {status}: {body}"))
         }
+    }
+}
+
+#[cfg(test)]
+mod transport_tests {
+    #[tokio::test]
+    async fn apns_test_peer_negotiates_h2_with_certificate_validation() {
+        // Explicitly opt in to a generated local peer, never an Apple device.
+        let Ok(port) = std::env::var("PEBBLE_LOCAL_H2_PORT") else { return; };
+        let port: u16 = port.parse().unwrap();
+        let ca = std::fs::read(std::env::var("PEBBLE_LOCAL_H2_CA").unwrap()).unwrap();
+        let client = super::apns_transport().add_root_certificate(reqwest::Certificate::from_pem(&ca).unwrap()).build().unwrap();
+        let response=client.post(format!("https://127.0.0.1:{port}/fixture")).body("{}").send().await.unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
+        assert_eq!(response.version(), reqwest::Version::HTTP_2);
     }
 }

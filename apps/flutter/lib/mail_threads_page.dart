@@ -4,8 +4,10 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 
+import 'pebble_secondary.dart';
 import 'mailbox_page.dart' show AdjacentMailboxMessage, MailboxMessageRow;
 import 'message_html_view.dart';
+import 'pebble_touch.dart';
 import 'pebble_tokens.dart';
 import 'profile_accounts.dart';
 import 'rust_api.dart';
@@ -560,7 +562,8 @@ class _MailThreadsPageState extends State<MailThreadsPage> {
           onFocusChange: (focused) {
             if (!focused) _keyboardGeneration++;
           },
-          child: CupertinoPageScaffold(
+          child: PebbleWorkspacePage(
+      area: PebbleArea.mail,
             navigationBar: CupertinoNavigationBar(
               middle: Text(
                 widget.thread?.subject ?? (zh ? '邮件会话' : 'Conversations'),
@@ -587,6 +590,7 @@ class _MailThreadsPageState extends State<MailThreadsPage> {
                       child: CustomScrollView(
                         controller: _scroll,
                         slivers: [
+                const SliverToBoxAdapter(child: PebbleRouteIntro('按照对话浏览相关邮件。', 'Browse related messages as a conversation.', inset: true)),
                           SliverToBoxAdapter(child: SizedBox(key: _listStart)),
                           if (widget.thread == null)
                             SliverList.builder(
@@ -607,7 +611,7 @@ class _MailThreadsPageState extends State<MailThreadsPage> {
                                       liveRegion: selected,
                                       child: ColoredBox(
                                         color: selected
-                                            ? CupertinoColors.tertiarySystemFill
+                                            ? PebbleColors.sidebarActive
                                                   .resolveFrom(context)
                                             : CupertinoColors.transparent,
                                         child: CupertinoButton(
@@ -648,7 +652,7 @@ class _MailThreadsPageState extends State<MailThreadsPage> {
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
-                                                  fontSize: PebbleType.body,
+                                                  fontSize: PebbleTouch.enabled ? 16 : PebbleType.body,
                                                   fontWeight:
                                                       thread.unreadCount > 0
                                                       ? FontWeight.w600
@@ -660,8 +664,8 @@ class _MailThreadsPageState extends State<MailThreadsPage> {
                                                 thread.participants.join(', '),
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  fontSize: PebbleType.snippet,
+                                                style: TextStyle(
+                                                  fontSize: PebbleTouch.enabled ? 14 : PebbleType.snippet,
                                                 ),
                                               ),
                                               Text(

@@ -1,9 +1,12 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+
+import 'pebble_form.dart';
 import 'package:flutter/foundation.dart';
 
+import 'pebble_secondary.dart';
+import 'pebble_touch.dart';
 import 'mail_actions.dart';
 import 'rust_api.dart';
-import 'pebble_form.dart';
 
 class AccountSyncFoldersEditor extends StatefulWidget {
   const AccountSyncFoldersEditor({
@@ -197,22 +200,21 @@ class _AccountSyncFoldersEditorState extends State<AccountSyncFoldersEditor> {
           },
           child: SafeArea(
             child: Center(
-              heightFactor: 1,
+              heightFactor: PebbleTouch.enabled ? 1 : null,
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   maxWidth: 600,
                   maxHeight: MediaQuery.sizeOf(context).height * .85,
                 ),
-                child: CupertinoPopupSurface(
+                child: PebbleEditorSurface(settings: true,
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(20),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        PebbleFormTitle(
-  zh ? '同步文件夹' : 'Sync folders',
-),
+                        PebbleEditorHeading(
+  zh ? '同步文件夹' : 'Sync folders', section:zh?'同步范围':'Sync scope', icon: CupertinoIcons.folder),
                         const SizedBox(height: 16),
                         Text(
                           widget.account.email,
@@ -289,9 +291,9 @@ class _AccountSyncFoldersEditorState extends State<AccountSyncFoldersEditor> {
                               ),
                             ),
                           const SizedBox(height: 16),
-                          CupertinoButton.filled(
+                          pebblePrimaryButton(
+                            context,
                             key: const ValueKey('save-sync-folders'),
-                            foregroundColor: const Color(0xff1e1e1e),
                             onPressed: _saving || !_dirty ? null : _save,
                             child: Text(
                               _saving

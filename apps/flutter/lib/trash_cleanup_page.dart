@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
+import 'pebble_secondary.dart';
 import 'mail_actions.dart';
 import 'pebble_form.dart';
 import 'pebble_tokens.dart';
@@ -196,13 +197,15 @@ class _TrashCleanupPageState extends State<TrashCleanupPage> {
       final result = _result;
       return PopScope(
         canPop: !_busy && !_confirming,
-        child: CupertinoPageScaffold(
+        child: PebbleWorkspacePage(
+      area: PebbleArea.library,
           navigationBar: CupertinoNavigationBar(
             middle: Text(_zh ? '清空$_folderZh' : 'Empty $_folderEn'),
           ),
           child: PebbleFormBody(
             maxWidth: 600,
             children: [
+              const PebbleRouteIntro('先查看清理范围，再决定是否执行。', 'Review what will be affected before running cleanup.', inset: false),
               if (!current)
                 PebbleFormStatus(
                   _zh

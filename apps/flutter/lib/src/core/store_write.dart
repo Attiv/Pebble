@@ -5,8 +5,10 @@ import 'dart:typed_data';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'models.dart';
+import 'ios_read_guard.dart';
 import 'raw_message.dart';
 import 'thread.dart';
+import 'unread_predicate.dart';
 
 /// Write side of the Dart Pebble store: a faithful port of the pebble-store
 /// write paths the sync engines and session layer use (messages.rs,
@@ -22,20 +24,23 @@ class PebbleStoreWriter {
 
   final Database _db;
 
-  static PebbleStoreWriter open(String dbPath) {
+  static PebbleStoreWriter open(String dbPath, {bool readOnly = false}) {
     if (!File(dbPath).existsSync()) {
       throw StateError('profile database does not exist: $dbPath');
     }
-    final db = sqlite3.open(dbPath, mode: OpenMode.readWrite);
+    final db = sqlite3.open(dbPath, mode: readOnly ? OpenMode.readOnly : OpenMode.readWrite);
+    try {
+    final permit = IosSqliteReadPermit.current;
+    permit?.install(db);
     db.execute('PRAGMA foreign_keys = ON');
-    db.execute('PRAGMA busy_timeout = 5000');
-    db.execute('PRAGMA synchronous = NORMAL');
+    db.execute('PRAGMA busy_timeout = ${permit == null ? 5000 : 100}');
+    if (!readOnly) db.execute('PRAGMA synchronous = NORMAL');
     final version = db.select('PRAGMA user_version').first['user_version'];
     if (version != 20) {
-      db.dispose();
       throw StateError('unsupported profile schema version: $version');
     }
     return PebbleStoreWriter._(db);
+    } catch (_) {db.dispose(); rethrow;}
   }
 
   // ---------------------------------------------------------------------------
@@ -1519,6 +1524,12 @@ class PebbleStoreWriter {
   /// export_settings (cloud_sync.rs): the SettingsBackup JSON
   /// map. The translate config is redacted; kanban notes are
   /// attached by the mail layer.
+  bool hasLocalLoginForBackup(String id) => _db.select(
+    'SELECT auth_data IS NOT NULL AND length(auth_data) > 0 AS configured '
+    'FROM accounts WHERE id = ?1',
+    [id],
+  ).firstOrNull?['configured'] == 1;
+
   Map<String, dynamic> exportSettingsMap() {
     final translate = getTranslateConfig();
     return {
@@ -2513,14 +2524,7 @@ class PebbleStoreWriter {
   Map<String, int> getUnreadCountsByAccount() {
     final rows = _db.select(
       'SELECT m.account_id AS account_id, COUNT(*) AS c FROM messages m '
-      'WHERE m.is_read = 0 AND m.is_deleted = 0 AND NOT EXISTS ('
-      'SELECT 1 FROM message_folders mf JOIN folders f ON f.id = mf.folder_id '
-      'WHERE mf.message_id = m.id '
-      "AND (f.role IN ('trash', 'spam', 'drafts') "
-      "OR f.name IN ('Calendar', 'Contacts', 'Tasks', 'Notes', "
-      "'Journal', '日历', '联系人', '任务', '日记', '注释', '便笺') "
-      "OR f.name LIKE 'Calendar/%' "
-      "OR f.name LIKE '日历/%')) "
+      'WHERE $platformBadgeUnreadWhere '
       'GROUP BY m.account_id',
     );
     return {
@@ -2582,6 +2586,51 @@ class PebbleStoreWriter {
     return [for (final row in rows) _rowToFullAccount(row)];
   }
 
+  /// Only a unique, empty placeholder from settings restore can be claimed
+  /// by the normal add/sign-in flow. Never merge by address alone.
+  FullAccountRecord? reconnectablePlaceholder(String provider, String email) {
+    final matches = _db.select('SELECT id FROM accounts WHERE provider = ? AND email = ?', [provider, email]);
+    if (matches.length != 1) return null;
+    final id = matches.single['id'] as String;
+    final eligible = _db.select(
+      "SELECT 1 FROM accounts WHERE id = ? AND auth_data IS NULL AND oauth_subject IS NULL "
+      "AND CASE WHEN json_valid(sync_state) THEN "
+      "json_extract(sync_state, '\$.restored_from_backup_at') IS NOT NULL AND "
+      "json_extract(sync_state, '\$.needs_reauth') IS 1 AND json_extract(sync_state, '\$.restore_is_partial') IS 1 "
+      "AND COALESCE(json_extract(sync_state, '\$.last_sync_cursor'), '') = '' ELSE 0 END "
+      "AND NOT EXISTS(SELECT 1 FROM folders WHERE account_id = accounts.id) "
+      "AND NOT EXISTS(SELECT 1 FROM messages WHERE account_id = accounts.id) "
+      "AND NOT EXISTS(SELECT 1 FROM pending_mail_ops WHERE account_id = accounts.id) "
+      "AND NOT EXISTS(SELECT 1 FROM folder_sync_state WHERE account_id = accounts.id) "
+      "AND NOT EXISTS(SELECT 1 FROM trusted_senders WHERE account_id = accounts.id)", [id]);
+    return eligible.isEmpty ? null : getFullAccount(id);
+  }
+
+  void markRestoredFirstSyncComplete(String id) {
+    _exec(
+      "UPDATE accounts SET sync_state = json_set(sync_state, '\$.restore_first_sync_done', 1) "
+      "WHERE id = ? AND auth_data IS NOT NULL AND CASE WHEN json_valid(sync_state) THEN "
+      "json_extract(sync_state, '\$.restored_from_backup_at') IS NOT NULL AND "
+      "json_extract(sync_state, '\$.restore_first_sync_done') IS NOT 1 ELSE 0 END", [id]);
+  }
+
+  /// Explicit reauthorization: selected row, verified address and stable
+  /// subject must still match inside the same transaction as the token swap.
+  void reconnectVerifiedOAuth(FullAccountRecord selected, OAuthIdentityRecord identity, List<int> encrypted) {
+    _tx(() {
+      final row = getFullAccount(selected.id);
+      if (row == null || row.provider != selected.provider || row.email != selected.email) {
+        throw MailValidationError('The selected mailbox changed');
+      }
+      _applyVerifiedOAuthIdentity(row.id, selected.email, identity, false);
+      final state = _syncState(row.id) ?? <String,dynamic>{};
+      state.remove('needs_reauth');
+      state.remove('restore_is_partial');
+      _exec('UPDATE accounts SET auth_data = ?, sync_state = ?, updated_at = ? WHERE id = ?',
+        [encrypted, jsonEncode(state), nowSeconds(), row.id]);
+    });
+  }
+
   /// insert_account_with_auth_data: account row, optional verified
   /// identity binding, credentials and sync state in one
   /// transaction.
@@ -2590,16 +2639,30 @@ class PebbleStoreWriter {
     List<int> encrypted,
     String syncStateJson, {
     OAuthIdentityRecord? identity,
+    bool reconnectPlaceholder = false,
   }) {
     _tx(() {
-      insertFullAccount(account);
+      var state = syncStateJson;
+      if (reconnectPlaceholder) {
+        // Recheck after async credential encryption, inside the write transaction.
+        if (reconnectablePlaceholder(account.provider, account.email)?.id != account.id) {
+          throw MailValidationError('Restored mailbox changed. Refresh and try again.');
+        }
+        final existing = _syncState(account.id)!;
+        existing.remove('needs_reauth');
+        existing.remove('restore_is_partial');
+        existing.addAll(jsonDecode(syncStateJson) as Map<String, dynamic>);
+        state = jsonEncode(existing);
+      } else {
+        insertFullAccount(account);
+      }
       if (identity != null) {
         _applyVerifiedOAuthIdentity(account.id, account.email, identity, false);
       }
       _exec(
         'UPDATE accounts SET auth_data = ?1, sync_state = ?2, updated_at = ?3 '
         'WHERE id = ?4',
-        [encrypted, syncStateJson, nowSeconds(), account.id],
+        [encrypted, state, nowSeconds(), account.id],
       );
     });
   }
@@ -2828,6 +2891,18 @@ class PebbleStoreWriter {
     return true;
   }
 
+  /// Validate the frozen account, message, folder and remote identity using
+  /// metadata only. Do not materialize message bodies during mailbox sweeps.
+  bool isCurrentBulkReadTarget(String accountId, String provider, UnreadMessageRef ref) =>
+      _db.select(
+        'SELECT 1 FROM messages m JOIN accounts a ON a.id=m.account_id '
+        'JOIN message_folders mf ON mf.message_id=m.id '
+        'JOIN folders f ON f.id=mf.folder_id AND f.account_id=m.account_id '
+        'WHERE m.id=?1 AND m.account_id=?2 AND a.provider=?3 AND m.remote_id=?4 '
+        'AND f.id=?5 AND f.remote_id=?6 AND $countableMailWhere LIMIT 1',
+        [ref.messageId, accountId, provider, ref.remoteId, ref.folderId, ref.folderRemoteId],
+      ).isNotEmpty;
+
   /// list_unread_message_refs (messages.rs): unread messages of
   /// one account under the shared unread predicate, each with its
   /// first folder by (sort_order, id).
@@ -2843,10 +2918,7 @@ class PebbleStoreWriter {
       'WHERE mf.message_id = m.id '
       'ORDER BY f.sort_order ASC, f.id ASC LIMIT 1) AS folder_remote_id '
       'FROM messages m '
-      'WHERE m.account_id = ?1 AND m.is_read = 0 AND m.is_deleted = 0 '
-      'AND NOT EXISTS ('
-      'SELECT 1 FROM message_folders mf JOIN folders f ON f.id = mf.folder_id '
-      "WHERE mf.message_id = m.id AND f.role IN ('trash', 'spam', 'drafts')) "
+      'WHERE m.account_id = ?1 AND $countableUnreadWhere '
       'ORDER BY m.date DESC, m.id ASC',
       [accountId],
     );

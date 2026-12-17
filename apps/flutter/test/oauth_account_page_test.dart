@@ -3,12 +3,16 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pebble/mail_actions.dart';
+import 'package:pebble/account_names_page.dart';
+import 'package:pebble/src/core/mobile_google_oauth.dart';
 import 'package:pebble/oauth_account_page.dart';
 import 'package:pebble/rust_api.dart';
 
 class OAuthPageActions extends ProfileMailActions {
   bool enabled = true;
   bool fail = false;
+  SignInIssue? issue;
+  String? targeted;
   int calls = 0;
   int cancellations = 0;
   Completer<AccountSummary>? pending;
@@ -18,6 +22,7 @@ class OAuthPageActions extends ProfileMailActions {
   Future<bool> authorize({String? expectedDirectory, bool restoreOnly = false, bool autoStartSync = false}) async => enabled;
   @override
   Future<AccountSummary> signInOAuth({
+    String? reconnectAccountId,
     required String directory,
     required OAuthProvider provider,
     required String displayName,
@@ -29,6 +34,8 @@ class OAuthPageActions extends ProfileMailActions {
   }) async {
     expect(isCurrent(), isTrue);
     calls++;
+    targeted=reconnectAccountId;
+    if(issue!=null) throw issue!;
     if (fail) throw StateError('PRIVATE-OAUTH-CALLBACK-CODE');
     return pending == null ? result : await pending!.future;
   }
@@ -94,8 +101,26 @@ void main() {
     await tester.pump();
   }
 
+  testWidgets('restored row opens targeted Google reauthorization; identity/config/cancel/network failures preserve row', (tester) async {
+    final account = OAuthPageActions.result;
+    await tester.pumpWidget(CupertinoApp(home:AccountNamesPage(actions:actions,loadDirectory:()async=>'/fixture',loadAccounts:()async=>[account])));
+    await tester.pumpAndSettle();
+    await tap(tester,'account-names-one');await tester.pumpAndSettle();
+    await tap(tester,'reconnect-original-google');await tester.pumpAndSettle();
+    expect(find.textContaining('Choose the original mailbox:'),findsOneWidget);
+    for(final (issue,copy) in [(SignInIssue.identity,'not the selected mailbox'),(SignInIssue.configuration,'not configured'),(SignInIssue.cancelled,'Sign-in cancelled'),(SignInIssue.network,'Could not reach'),(SignInIssue.denied,'did not grant')]) {
+      actions.issue=issue;
+      await tap(tester,'start-oauth-sign-in');await tester.pumpAndSettle();
+      expect(actions.targeted,account.id); expect(find.textContaining(copy),findsOneWidget);
+    }
+    actions.issue=null;
+    await tap(tester,'start-oauth-sign-in');await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('account-names-one')),findsOneWidget);
+  });
+
   testWidgets('custom proxy is validated before authorization', (tester) async {
     await show(tester);
+    await tester.tap(find.text('Network proxy for this account')); await tester.pumpAndSettle();
     await tap(tester, 'oauth-proxy-custom');
     await tap(tester, 'start-oauth-sign-in');
     expect(actions.calls, 0);

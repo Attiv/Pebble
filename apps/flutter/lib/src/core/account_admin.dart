@@ -259,6 +259,7 @@ AccountCredentials deserializeAccountCredentials(List<int> bytes) {
 class AddAccountRequest {
   const AddAccountRequest({
     this.accountLabel,
+    this.expectedRestoredAccountId,
     required this.email,
     required this.displayName,
     required this.provider,
@@ -277,6 +278,7 @@ class AddAccountRequest {
   });
 
   final String? accountLabel;
+  final String? expectedRestoredAccountId;
   final String email;
   final String displayName;
   final String provider;
@@ -368,7 +370,12 @@ class AccountAdminService {
       request.allowPlaintext,
     );
     final now = PebbleStoreWriter.nowSeconds();
-    final account = FullAccountRecord(
+    final placeholder = store.reconnectablePlaceholder(provider, request.email);
+    if (request.expectedRestoredAccountId != null &&
+        placeholder?.id != request.expectedRestoredAccountId) {
+      throw MailValidationError('Restored mailbox changed. Reopen account settings.');
+    }
+    final account = placeholder ?? FullAccountRecord(
       id: newId(),
       email: request.email,
       displayName: request.displayName,
@@ -411,8 +418,14 @@ class AccountAdminService {
       account,
       await _encrypt(account.id, utf8.encode(jsonEncode(credentials.toJson()))),
       syncState,
+      reconnectPlaceholder: placeholder != null,
     );
     return account;
+  }
+
+  Future<void> reconnectVerifiedOAuth(FullAccountRecord account, OAuthMailboxIdentity identity, StoredOAuthAuthData credentials) async {
+    final encrypted = await _encrypt(account.id, utf8.encode(jsonEncode(credentials.toJson())));
+    store.reconnectVerifiedOAuth(account, OAuthIdentityRecord(subject: identity.subject, email: identity.email, displayName: identity.displayName), encrypted);
   }
 
   /// create_oauth_account: persist an identity the host's OAuth
@@ -420,8 +433,9 @@ class AccountAdminService {
   Future<void> createOAuthAccount(
     FullAccountRecord account,
     OAuthMailboxIdentity identity,
-    StoredOAuthAuthData credentials,
-  ) async {
+    StoredOAuthAuthData credentials, {
+    bool reconnectPlaceholder = false,
+  }) async {
     senderMailboxParts(
       EmailAddress(name: account.displayName, address: account.email),
     );
@@ -430,6 +444,7 @@ class AccountAdminService {
       account,
       await _encrypt(account.id, utf8.encode(jsonEncode(credentials.toJson()))),
       syncState,
+      reconnectPlaceholder: reconnectPlaceholder,
       identity: OAuthIdentityRecord(
         subject: identity.subject,
         email: identity.email,

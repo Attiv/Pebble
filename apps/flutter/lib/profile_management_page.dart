@@ -1,5 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import 'pebble_secondary.dart';
+import 'deep_settings_layout.dart';
 import 'mail_actions.dart';
 import 'profile_editing_consent.dart';
 import 'rule_editor_page.dart';
@@ -7,7 +9,8 @@ import 'pebble_form.dart';
 import 'rust_api.dart';
 
 class ProfileManagementPage extends StatefulWidget {
-  const ProfileManagementPage({super.key, required this.actions});
+  const ProfileManagementPage({super.key, required this.actions, this.loadAccounts = listAccountsFromProfile});
+  final Future<List<AccountSummary>> Function({required String profileDir}) loadAccounts;
   final ProfileMailActions actions;
   @override
   State<ProfileManagementPage> createState() => _ProfileManagementPageState();
@@ -29,6 +32,7 @@ class _ProfileManagementPageState extends State<ProfileManagementPage> {
   bool get _zh => Localizations.localeOf(context).languageCode == 'zh';
   bool get _current =>
       mounted && !_invalid && (!_authorized || widget.actions.authorized);
+  var _section = 'network';
   bool get _ready => _current && _authorized && !_busy;
   bool get _dirty => _host.text != _savedHost || _port.text != _savedPort;
 
@@ -87,7 +91,7 @@ class _ProfileManagementPageState extends State<ProfileManagementPage> {
         directory: directory,
         isCurrent: () => _current,
       );
-      final accounts = await listAccountsFromProfile(profileDir: directory);
+      final accounts = await widget.loadAccounts(profileDir: directory);
       if (!mounted || !_current) return;
       setState(() {
         if (_settings == null || replaceProxy) {
@@ -304,7 +308,8 @@ class _ProfileManagementPageState extends State<ProfileManagementPage> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _close();
       },
-      child: CupertinoPageScaffold(
+      child: PebbleWorkspacePage(
+      area: PebbleArea.library,
         navigationBar: CupertinoNavigationBar(
           automaticallyImplyLeading: false,
           leading: CupertinoButton(
@@ -322,6 +327,7 @@ class _ProfileManagementPageState extends State<ProfileManagementPage> {
               child: ListView(
                 padding: const EdgeInsets.all(20),
                 children: [
+              ToolTitle(_zh?'资料库策略':'Profile policies', _zh?'选择要管理的项目。规则与信任设置只对当前资料库生效。':'Choose a policy for this profile.',icon:CupertinoIcons.shield),
                   if (_busy) const Center(child: CupertinoActivityIndicator()),
                   if (_invalid)
                     Text(
@@ -335,17 +341,29 @@ class _ProfileManagementPageState extends State<ProfileManagementPage> {
                       child: Text(_zh ? '刷新设置' : 'Refresh settings'),
                     ),
                   if (settings != null && !_invalid) ...[
+                    SettingsTasks(
+                      label: _zh ? '资料库策略' : 'Profile policies',
+                      items: [
+                        (id:'network', label:_zh?'网络':'Network', icon:CupertinoIcons.globe),
+                        (id:'rules', label:_zh?'规则':'Rules', icon:CupertinoIcons.line_horizontal_3_decrease),
+                        (id:'trust', label:_zh?'信任':'Trust', icon:CupertinoIcons.lock_shield),
+                        (id:'queue', label:_zh?'队列':'Queue', icon:CupertinoIcons.clock),
+                      ],
+                      selected: _section,
+                      onSelect: (id) => setState(() => _section = id),
+                    ),
+                    if (_section == 'network') PebbleSectionCard(title: _zh ? '全局代理' : 'Global proxy',icon: CupertinoIcons.globe,children: [
                     PebbleFormField(
   fieldKey: const ValueKey('global-proxy-host'),
   controller: _host,
-  label: _zh ? '对使用全局策略的账户与外部服务生效。账户自己的代理策略保持不变。' : 'Applies to accounts and external services using the global policy. Account proxy overrides are retained.',
+  label: _zh?'代理主机':'Proxy host',
   placeholder: _zh ? '代理主机' : 'Proxy host',
   enabled: _ready,
   onChanged: (_) => setState(() {}),
 ),
                     const SizedBox(height: 8),
-                    CupertinoTextField(
-                      key: const ValueKey('global-proxy-port'),
+                    PebbleFormField(
+                      label:_zh?'端口':'Port',fieldKey: const ValueKey('global-proxy-port'),
                       controller: _port,
                       enabled: _ready,
                       placeholder: _zh ? '端口' : 'Port',
@@ -356,13 +374,8 @@ class _ProfileManagementPageState extends State<ProfileManagementPage> {
                       onPressed: _ready && _dirty ? _saveProxy : null,
                       child: Text(_zh ? '保存全局代理' : 'Save global proxy'),
                     ),
-                    const SizedBox(height: 24),
-                    Text(
-                      _zh ? '自动规则' : 'Mail rules',
-                      style: CupertinoTheme.of(context)
-                          .textTheme
-                          .navTitleTextStyle,
-                    ),
+                    ]),
+                    if (_section == 'rules') PebbleSectionCard(title: _zh ? '自动规则' : 'Mail rules', icon: CupertinoIcons.line_horizontal_3_decrease, children: [
                     Text(
                       _zh ? '按优先级从小到大处理新同步的邮件；不会自动重新处理已有邮件。' : 'Applies to newly synced mail, from lowest priority number to highest. Existing mail is not reprocessed automatically.',
                     ),
@@ -396,13 +409,8 @@ class _ProfileManagementPageState extends State<ProfileManagementPage> {
                           ),
                         ],
                       ),
-                    const SizedBox(height: 24),
-                    Text(
-                      _zh ? '受信任发件人' : 'Trusted senders',
-                      style: CupertinoTheme.of(context)
-                          .textTheme
-                          .navTitleTextStyle,
-                    ),
+                    ]),
+                    if (_section == 'trust') PebbleSectionCard(title: _zh ? '受信任发件人' : 'Trusted senders', icon: CupertinoIcons.person_crop_circle, children: [
                     Text(
                       _zh ? '发件人策略对资料库内所有邮箱生效，可在邮件阅读器中添加。' : 'Sender policies apply across this profile. Add them from a message reader.',
                     ),
@@ -424,13 +432,8 @@ class _ProfileManagementPageState extends State<ProfileManagementPage> {
                           ),
                         ],
                       ),
-                    const SizedBox(height: 24),
-                    Text(
-                      _zh ? '待处理邮件更改' : 'Pending mail changes',
-                      style: CupertinoTheme.of(context)
-                          .textTheme
-                          .navTitleTextStyle,
-                    ),
+                    ]),
+                    if (_section == 'queue') PebbleSectionCard(title: _zh ? '待处理邮件更改' : 'Pending mail changes', icon: CupertinoIcons.clock, children: [
                     Text(
                       '${_zh ? '等待' : 'Pending'} ${settings.pendingCount} · ${_zh ? '处理中' : 'In progress'} ${settings.inProgressCount} · ${_zh ? '失败' : 'Failed'} ${settings.failedCount}',
                     ),
@@ -464,6 +467,7 @@ class _ProfileManagementPageState extends State<ProfileManagementPage> {
                         _zh ? '停止重试失败操作' : 'Dismiss failed operations',
                       ),
                     ),
+                    ]),
                   ],
                 ],
               ),

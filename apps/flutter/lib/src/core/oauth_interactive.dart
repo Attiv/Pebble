@@ -10,12 +10,9 @@
 // exchanges the code, verifies the mailbox identity, and
 // returns a registration the caller saves.
 //
-// Deviations: client-id resolution keeps the process-env and
-// .env tiers (the .env contents are supplied by the host; the
-// Rust compile-time env tier has no Dart equivalent and the
-// dotenv file search paths are build-machine specific). The
-// token exchange sends the client secret in the request body,
-// mirroring OAuthManager.refreshToken.
+// Desktop credentials keep their runtime configuration. iOS Google is a public
+// client: only the build's registered identifier and reversed scheme are used;
+// desktop .env and client secrets never participate in that flow.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -25,6 +22,7 @@ import 'package:http/http.dart' as http;
 import 'account_admin.dart';
 import 'credential_store.dart';
 import 'network_proxy.dart';
+import 'mobile_google_oauth.dart';
 import 'oauth.dart';
 import 'pending.dart';
 import 'raw_message.dart';
@@ -153,14 +151,17 @@ String? _mobileRedirectUri(String envKey) {
 
 /// config_for_provider: the built-in Gmail/Outlook OAuth app
 /// configurations, validated.
-OAuthConfig oauthConfigForProvider(String provider, {String? dotenvContents}) {
+OAuthConfig oauthConfigForProvider(String provider, {String? dotenvContents, bool? isiOS, String iosPrefix = iosGoogleClientPrefix}) {
+  final nativeGoogle = provider.toLowerCase() == 'gmail' && (isiOS ?? Platform.isIOS);
+  final nativeId = nativeGoogle ? iosGoogleClientId(iosPrefix) : null;
+  if (nativeGoogle && nativeId == null) throw SignInIssue.configuration;
   final OAuthConfig config;
   switch (provider.toLowerCase()) {
     case 'gmail':
       config = OAuthConfig(
-        clientId: _oauthConfigValue(
+        clientId: nativeId ?? _oauthConfigValue(
             'GOOGLE_CLIENT_ID', dotenvContents, 'GOOGLE_CLIENT_ID_PLACEHOLDER'),
-        clientSecret: _oauthOptionalValue('GOOGLE_CLIENT_SECRET', dotenvContents),
+        clientSecret: nativeGoogle ? null : _oauthOptionalValue('GOOGLE_CLIENT_SECRET', dotenvContents),
         authUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
         tokenUrl: 'https://oauth2.googleapis.com/token',
         scopes: const [
@@ -170,7 +171,7 @@ OAuthConfig oauthConfigForProvider(String provider, {String? dotenvContents}) {
         ],
         authParams: const [('access_type', 'offline'), ('prompt', 'consent')],
         redirectPort: 0,
-        redirectUriOverride: _mobileRedirectUri('GOOGLE_MOBILE_REDIRECT_URI'),
+        redirectUriOverride: nativeGoogle ? googleIosRedirectFor(nativeId) : _mobileRedirectUri('GOOGLE_MOBILE_REDIRECT_URI'),
       );
     case 'outlook':
       config = OAuthConfig(
@@ -317,12 +318,17 @@ String validateMobileCallback(
   final route = Uri.parse(expected);
   if (url.hasFragment ||
       url.scheme != route.scheme ||
+      url.authority != route.authority || url.hasAuthority != route.hasAuthority ||
       url.host != route.host ||
       url.path != route.path) {
     throw invalid();
   }
   final params = url.queryParametersAll;
-  if (params.containsKey('error')) throw invalid();
+  if (params.containsKey('error')) {
+    final states = params['state'] ?? const [];
+    if (states.length != 1 || !constantTimeEq(states.single, expectedState) || params.containsKey('code') || params['error']!.length != 1) throw invalid();
+    throw SignInIssue.denied;
+  }
   final codes = params['code'] ?? const [];
   final states = params['state'] ?? const [];
   if (codes.length != 1 || states.length != 1) throw invalid();
@@ -376,10 +382,16 @@ class VerifiedOAuthRegistration {
   final OAuthMailboxIdentity identity;
   final StoredOAuthAuthData credentials;
 
-  Future<FullAccountRecord> save(
-          AccountAdminService admin, PebbleStoreWriter store) =>
-      registerVerifiedOAuthAccount(
+  Future<FullAccountRecord> save(AccountAdminService admin, PebbleStoreWriter store, {String? reconnectAccountId}) async {
+    if (reconnectAccountId == null) return registerVerifiedOAuthAccount(
           admin, store, provider, displayName, accountLabel, identity, credentials);
+    final selected = store.getFullAccount(reconnectAccountId);
+    if (selected == null || selected.provider != provider || selected.email.toLowerCase() != identity.email.toLowerCase()) throw SignInIssue.identity;
+    try {
+      await admin.reconnectVerifiedOAuth(selected, identity, credentials);
+    } on MailValidationError { throw SignInIssue.identity; }
+    return store.getFullAccount(selected.id)!;
+  }
 }
 
 /// register_verified_oauth_account: Gmail prefers the trimmed
@@ -408,7 +420,8 @@ Future<FullAccountRecord> registerVerifiedOAuthAccount(
         : displayName;
   }
   final now = PebbleStoreWriter.nowSeconds();
-  final record = FullAccountRecord(
+  final placeholder = store.reconnectablePlaceholder(slug, identity.email);
+  final record = placeholder ?? FullAccountRecord(
     id: newId(),
     email: identity.email,
     displayName: name,
@@ -419,8 +432,9 @@ Future<FullAccountRecord> registerVerifiedOAuthAccount(
     accountLabel: normalizeAccountLabel(accountLabel),
     providerDisplayName: identity.displayName,
   );
-  await admin.createOAuthAccount(record, identity, credentials);
-  return record;
+  await admin.createOAuthAccount(record, identity, credentials,
+      reconnectPlaceholder: placeholder != null);
+  return store.getFullAccount(record.id)!;
 }
 
 class OAuthAuthorization {
@@ -516,8 +530,8 @@ class OAuthAuthorization {
       }
       code = redirect.code;
     } else {
-      code = validateMobileCallback(
-          callbackUrl ?? '', redirectUri, pending.pkce.csrfToken);
+      try { code = validateMobileCallback(callbackUrl ?? '', redirectUri, pending.pkce.csrfToken); }
+      on OAuthException { throw SignInIssue.callback; }
     }
     final OAuthTokens tokens;
     try {
@@ -526,9 +540,9 @@ class OAuthAuthorization {
         pending.pkce,
         redirectUriOverride: pending.redirectUri,
       );
+    } on SignInIssue { rethrow;
     } catch (_) {
-      throw OAuthException(
-          'Token exchange failed; check the OAuth app configuration');
+      throw SignInIssue.denied;
     }
     ensureActive();
     final fetcher = fetchIdentity ?? fetchMailboxIdentity;
@@ -543,6 +557,7 @@ class OAuthAuthorization {
       accountLabel: pending.accountLabel,
       identity: identity,
       credentials: StoredOAuthAuthData(
+        oauthClientId: pending.manager.config.clientId,
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken,
         expiresAt: tokens.expiresAt,
@@ -557,10 +572,12 @@ class OAuthAuthorization {
 /// begin_oauth_authorization.
 class OAuthInteractiveService {
   OAuthInteractiveService(this.store, this.creds,
-      {OAuthConfig Function(String provider)? configFor, http.Client? client})
+      {OAuthConfig Function(String provider)? configFor, http.Client? client, bool? ios})
       : _configFor = configFor ?? ((provider) => oauthConfigForProvider(provider)),
+        _ios = ios ?? Platform.isIOS,
         _client = client;
 
+  final bool _ios;
   final PebbleStoreWriter store;
   final CredentialStore creds;
   final OAuthConfig Function(String provider) _configFor;
@@ -590,9 +607,10 @@ class OAuthInteractiveService {
 
     BoundRedirectListener? listener;
     final String redirectUri;
-    if (Platform.isIOS || Platform.isAndroid) {
+    if (_ios || Platform.isAndroid) {
       final redirect = config.redirectUriOverride ?? mobileOAuthRedirect;
-      if (redirect != mobileOAuthRedirect) {
+      final allowed = _ios && slug == 'gmail' ? googleIosRedirectFor(config.clientId) : mobileOAuthRedirect;
+      if (redirect != allowed) {
         throw MailValidationError(
             'The mobile OAuth redirect is not registered');
       }

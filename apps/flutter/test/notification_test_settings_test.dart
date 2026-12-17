@@ -31,7 +31,7 @@ Widget _app(_Actions actions, {bool chinese = false, double scale = 1}) =>
             .copyWith(textScaler: TextScaler.linear(scale)),
         child: child!,
       ),
-      home: MailEditingSettings(actions: actions),
+      home: MailSettingsControls(actions: actions),
     );
 
 void main() {
