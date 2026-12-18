@@ -183,6 +183,96 @@ void main() {
       expect(result.imagesBlocked, 0);
     });
 
+    test(
+      'network-path newsletter images are inert until consent and usable after',
+      () {
+        const raw =
+            '<img src="//pictures.example.test/banner.png?a=1&amp;b=2" '
+            'width="320" height="80">';
+        final strict = guard.renderMessageHtml(raw, '', const PrivacyStrict());
+        expect(strict.html, isNot(contains('<img')));
+        expect(strict.imagesBlocked, 1);
+        final allowed = guard.renderMessageHtml(
+          raw,
+          '',
+          const PrivacyLoadOnce(),
+        );
+        expect(
+          allowed.html,
+          contains(
+            'src="https://pictures.example.test/banner.png?a=1&amp;b=2"',
+          ),
+        );
+        expect(allowed.imagesBlocked, 0);
+      },
+    );
+
+    test(
+      'srcset-only newsletter images use a single policy-checked source',
+      () {
+        const raw =
+            '<img srcset="//pictures.example.test/cover,a.png 320w, '
+            'https://other.example.test/resized.png 720w" alt="Cover">';
+        final strict = guard.renderMessageHtml(raw, '', const PrivacyStrict());
+        expect(strict.imagesBlocked, 1);
+        expect(strict.html, isNot(contains('<img')));
+        final allowed = guard.renderMessageHtml(
+          raw,
+          '',
+          const PrivacyLoadOnce(),
+        );
+        expect(
+          allowed.html,
+          contains('src="https://pictures.example.test/cover,a.png"'),
+        );
+        expect(allowed.html, isNot(contains('other.example.test')));
+        expect(allowed.html, isNot(contains('srcset')));
+      },
+    );
+
+    test('newsletter image fallbacks do not grant tracker or unsafe sources', () {
+      for (final raw in [
+        '<img src="//tracking.mailchimp.com/open.gif">',
+        '<img srcset="//tracking.mailchimp.com/open.gif 1x">',
+        '<img width="1" height="1" srcset="//pictures.example.test/pixel 1x">',
+        '<img src="//tracking.mailchimp.com/open.gif" srcset="//pictures.example.test/a 1x">',
+      ]) {
+        final rendered = guard.renderMessageHtml(
+          raw,
+          '',
+          const PrivacyLoadOnce(),
+        );
+        expect(rendered.html, isNot(contains('<img')), reason: raw);
+        expect(rendered.trackersBlocked, hasLength(1), reason: raw);
+      }
+      for (final candidate in [
+        'file:///example.png',
+        'cid:missing',
+        'javascript:void(0)',
+        '/no-base.png',
+        'https:///missing-host.png',
+        'https://account:secret@example.test/a.png',
+      ]) {
+        final rendered = guard.renderMessageHtml(
+          '<img srcset="$candidate 1x">',
+          '',
+          const PrivacyLoadOnce(),
+        );
+        expect(rendered.html, isNot(contains('src=')), reason: candidate);
+      }
+      final existing = guard.renderMessageHtml(
+        '<img src="https://pictures.example.test/original" '
+            'srcset="//other.example.test/alternate 2x">',
+        '',
+        const PrivacyLoadOnce(),
+      );
+      expect(
+        existing.html,
+        contains('src="https://pictures.example.test/original"'),
+      );
+      expect(existing.html, isNot(contains('other.example.test')));
+    });
+
     test('still blocks trackers in load once mode', () {
       final result = guard.renderSafeHtml(
         '<img src="https://tracking.mailchimp.com/open.gif" width="100" height="50">',

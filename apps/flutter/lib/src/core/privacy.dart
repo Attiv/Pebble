@@ -913,11 +913,25 @@ String _preprocessImages(
   _IntRef imagesBlocked,
 ) {
   return _rewriteImgTags(html, (tagText, attrs) {
-    final src = _firstAttr(attrs, 'src');
+    final original = _firstAttr(attrs, 'src');
+    // Mail documents have no website base URL. Resolve only network-path
+    // references (to HTTPS), never paths against the sender or a <base> tag.
+    final candidate = original == null || original.trim().isEmpty
+        ? _firstSrcsetCandidate(_firstAttr(attrs, 'srcset'))
+        : original;
+    final web = _webImageSource(candidate);
+    // A malformed HTTP(S) candidate must not be reinterpreted by WebKit
+    // after our policy has classified it as non-network.
+    if (web == null &&
+        candidate != null &&
+        _webImagePrefix.hasMatch(candidate.trim())) {
+      return '';
+    }
+    final src = web?.url ?? original;
     final width = _firstAttr(attrs, 'width');
     final height = _firstAttr(attrs, 'height');
     final action = _processImgTag(
-      src,
+      web?.host,
       width,
       height,
       mode,
@@ -930,18 +944,21 @@ String _preprocessImages(
       case _ImgAction.blockedPlaceholder:
         final srcVal = src ?? '';
         final altVal = _firstAttr(attrs, 'alt') ?? '';
-        final label =
-            altVal.trim().isEmpty ? 'Image blocked for privacy' : altVal;
+        final label = altVal.trim().isEmpty
+            ? 'Image blocked for privacy'
+            : altVal;
         return '<div class="blocked-image" data-src="${_htmlEscape(srcVal)}">'
             '${_htmlEscape(label)}</div>';
       case _ImgAction.keep:
-        return null;
+        return src == null || src == original
+            ? null
+            : _rebuildTagWithAttr(tagText, attrs, 'src', src);
     }
   });
 }
 
 _ImgAction _processImgTag(
-  String? src,
+  String? remoteHost,
   String? width,
   String? height,
   PrivacyMode mode,
@@ -956,45 +973,74 @@ _ImgAction _processImgTag(
 
   // Tracking pixels are always blocked.
   if (isTrackingPixel(width, height)) {
-    final domain =
-        src == null ? '' : (_extractDomainFromUrl(src) ?? '');
-    trackersBlocked.add(TrackerInfo(domain: domain, trackerType: 'pixel'));
+    trackersBlocked.add(
+      TrackerInfo(domain: remoteHost ?? '', trackerType: 'pixel'),
+    );
     return _ImgAction.remove;
   }
 
   // Known tracker domains are always blocked.
-  if (src != null) {
-    final domain = _extractDomainFromUrl(src);
-    if (domain != null && isKnownTracker(domain)) {
-      trackersBlocked
-          .add(TrackerInfo(domain: domain, trackerType: 'domain'));
+  if (remoteHost != null) {
+    if (isKnownTracker(remoteHost)) {
+      trackersBlocked.add(
+        TrackerInfo(domain: remoteHost, trackerType: 'domain'),
+      );
       return _ImgAction.remove;
     }
-
-    // External images depend on privacy mode.
-    final isExternal = src.startsWith('http://') || src.startsWith('https://');
-    if (isExternal) {
-      if (mode is PrivacyStrict) {
-        imagesBlocked.value += 1;
-        return _ImgAction.blockedPlaceholder;
-      }
-      return _ImgAction.keep;
+    if (mode is PrivacyStrict) {
+      imagesBlocked.value += 1;
+      return _ImgAction.blockedPlaceholder;
     }
   }
 
   return _ImgAction.keep;
 }
 
-/// Extracts the domain from a URL, stripping protocol and path.
-String? _extractDomainFromUrl(String url) {
-  var rest = url;
-  if (rest.startsWith('https://')) {
-    rest = rest.substring(8);
-  } else if (rest.startsWith('http://')) {
-    rest = rest.substring(7);
+final _webImagePrefix = RegExp(r'^(?:https?:|//)', caseSensitive: false);
+final _invalidWebImageChars = RegExp(r'[\x00-\x1f\x7f\\]');
+final _srcsetFirstToken = RegExp(
+  r'^[\t\n\f\r ]*([^\t\n\f\r ]+)(?:[\t\n\f\r ]+([^,]*))?',
+);
+final _srcsetDescriptor = RegExp(
+  r'^(?:[1-9][0-9]*w|(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)x)$',
+);
+
+({String url, String host})? _webImageSource(String? raw) {
+  if (raw == null) return null;
+  final value = raw.trim();
+  if (!_webImagePrefix.hasMatch(value) || _invalidWebImageChars.hasMatch(value)) {
+    return null;
   }
-  final domain = rest.split('/').first;
-  return domain.isEmpty ? null : domain;
+  final absolute = value.startsWith('//') ? 'https:$value' : value;
+  final uri = Uri.tryParse(absolute);
+  if (uri == null ||
+      !uri.hasAuthority ||
+      uri.host.isEmpty ||
+      uri.host.contains(' ') ||
+      uri.userInfo.isNotEmpty ||
+      (uri.scheme != 'https' && uri.scheme != 'http')) {
+    return null;
+  }
+  // Keep the original path/query bytes; signed CDN URLs are sensitive to
+  // re-encoding. Only the protocol needs canonicalizing.
+  return (
+    url: uri.scheme + absolute.substring(absolute.indexOf(':')),
+    host: uri.host,
+  );
+}
+
+/// Use one fallback when src is absent. Never pass srcset to the renderer:
+/// all selected URLs must pass precisely the same checks as regular src.
+String? _firstSrcsetCandidate(String? srcset) {
+  if (srcset == null) return null;
+  final match = _srcsetFirstToken.firstMatch(srcset);
+  if (match == null) return null;
+  final url = match[1]!;
+  if (url.endsWith(',')) return url.replaceFirst(RegExp(r',+$'), '');
+  final descriptor = (match[2] ?? '').trim();
+  return descriptor.isEmpty || _srcsetDescriptor.hasMatch(descriptor)
+      ? url
+      : null;
 }
 
 // ---------------------------------------------------------------------------
