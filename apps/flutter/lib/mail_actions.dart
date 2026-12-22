@@ -153,6 +153,31 @@ Stream<String> _nativeProviderPushes() => Platform.isAndroid || Platform.isIOS
           .cast<String>()
     : const Stream<String>.empty();
 
+/// How soon after one recovery another availability event may trigger one
+/// again. Duplicate events for a single interface switch coalesce inside
+/// this window; a real switch later on triggers a fresh recovery.
+const networkRecoveryRepeatCooldown = Duration(seconds: 10);
+
+/// Whether an availability event from the OS monitor should ask the sync
+/// workers to run a pass now. Besides offline → online, an interface
+/// switch such as Wi-Fi to Wi-Fi or a VPN/proxy tunnel coming up keeps the
+/// path available and only emits `true` again; those repeats count as a
+/// change once the cooldown since the last recovery has passed. The first
+/// event after subscribing is the baseline and never triggers by itself.
+bool shouldRecoverNetworkOnAvailability({
+  required bool? previous,
+  required bool available,
+  required DateTime? lastRecovery,
+  required DateTime now,
+  Duration cooldown = networkRecoveryRepeatCooldown,
+}) {
+  if (!available) return false;
+  if (previous == false) return true;
+  if (previous != true) return false;
+  if (lastRecovery == null) return true;
+  return now.difference(lastRecovery) >= cooldown;
+}
+
 /// Owns one opaque Rust writer and the native file grant for this app session.
 class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
   ProfileMailActions({
@@ -184,6 +209,7 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
   StreamSubscription<bool>? _networkSubscription;
   int? _networkEpoch;
   bool? _networkAvailable;
+  DateTime? _lastNetworkRecoveryAt;
   var _networkRecoveryRunning = false;
   StreamSubscription<String>? _providerPushSubscription;
   int? _providerPushEpoch;
@@ -1056,9 +1082,18 @@ class ProfileMailActions extends ChangeNotifier with WidgetsBindingObserver {
             epoch != _foregroundGeneration) {
           return;
         }
-        final restored = _networkAvailable == false && available;
+        final now = DateTime.now();
+        final recover = shouldRecoverNetworkOnAvailability(
+          previous: _networkAvailable,
+          available: available,
+          lastRecovery: _lastNetworkRecoveryAt,
+          now: now,
+        );
         _networkAvailable = available;
-        if (restored) unawaited(_recoverNetworkSync(generation, epoch));
+        if (recover) {
+          _lastNetworkRecoveryAt = now;
+          unawaited(_recoverNetworkSync(generation, epoch));
+        }
       },
       onError: (Object _) {
         // Provider polling remains available when the OS monitor is unsupported.

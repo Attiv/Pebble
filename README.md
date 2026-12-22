@@ -127,6 +127,7 @@ This fork shares `v0.1.5` with upstream and has diverged since. Everything below
 - IMAP sign-in with an OAuth2 token (XOAUTH2) for Outlook / Exchange Online: an app-owned single-tenant client, an overridable tenant, and renewal when the token expires.
 - iCloud Mail as a one-click preset, with the app-specific-password hint.
 - Gmail API requests are paced, and a failure is reported rather than shown as an empty mailbox; folder sync stores each message as it arrives.
+- Switching networks or proxies no longer strands sync: mail requests time out instead of waiting forever on a dead connection, a network change (including Wi-Fi switches and VPN/proxy interfaces coming up) triggers an immediate sync, and recovery triggers probe through the failure backoff instead of waiting it out.
 - "Trust sender" covers every mailbox, with a migration that collapses the old per-account rows.
 
 ### Elsewhere

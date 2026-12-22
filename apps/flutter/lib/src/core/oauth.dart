@@ -69,12 +69,18 @@ class OAuthException implements Exception {
 
 /// OAuthManager (pebble-oauth): refresh-token exchange against
 /// the provider token endpoint.
+/// Upper bound for a token request. A dead connection during refresh
+/// would otherwise stall every sync pass for this account.
+const oauthRequestTimeout = Duration(seconds: 30);
+
 class OAuthManager {
-  OAuthManager(this.config, {http.Client? client})
-      : _client = client ?? http.Client();
+  OAuthManager(this.config, {http.Client? client, Duration? requestTimeout})
+      : _client = client ?? http.Client(),
+        _requestTimeout = requestTimeout ?? oauthRequestTimeout;
 
   final OAuthConfig config;
   final http.Client _client;
+  final Duration _requestTimeout;
 
   Future<OAuthTokens> refreshToken(String refreshToken) async {
     final body = <String, String>{
@@ -86,7 +92,9 @@ class OAuthManager {
     if (secret != null && secret.isNotEmpty) body['client_secret'] = secret;
     final http.Response response;
     try {
-      response = await _client.post(Uri.parse(config.tokenUrl), body: body);
+      response = await _client
+          .post(Uri.parse(config.tokenUrl), body: body)
+          .timeout(_requestTimeout);
     } catch (e) {
       throw SignInIssue.network;
     }
@@ -170,7 +178,9 @@ class OAuthManager {
     if (secret != null && secret.isNotEmpty) body['client_secret'] = secret;
     final http.Response response;
     try {
-      response = await _client.post(Uri.parse(config.tokenUrl), body: body);
+      response = await _client
+          .post(Uri.parse(config.tokenUrl), body: body)
+          .timeout(_requestTimeout);
     } catch (e) {
       throw SignInIssue.network;
     }

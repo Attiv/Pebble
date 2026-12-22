@@ -486,10 +486,16 @@ class SyncRuntimeService {
       var failures = 0;
       DateTime? circuitOpenUntil;
       var phase = 'initial';
+      // A recovery trigger (network came back, window focus, provider
+      // push) means the outside world changed, so it gets one probe pass
+      // even while the failure circuit is open. Consuming it without a
+      // pass would make mail wait out the rest of the cooldown.
+      var probe = false;
       while (!control.stop) {
         final circuitOpen =
             circuitOpenUntil != null && DateTime.now().isBefore(circuitOpenUntil);
-        if (phase == 'initial' || phase == 'manual' || !circuitOpen) {
+        if (phase == 'initial' || phase == 'manual' || probe || !circuitOpen) {
+          probe = false;
           final ok = await _runPass(worker.accountId, phase, handler);
           if (ok) {
             failures = 0;
@@ -503,9 +509,16 @@ class SyncRuntimeService {
         }
         if (control.stop) break;
         // Wait for the next trigger, the poll interval, or a
-        // 15-second heartbeat tick (Waiting updates while idle).
+        // 15-second heartbeat tick (Waiting updates while idle). Never
+        // sleep past the end of the breaker cooldown: probe as soon as
+        // it expires instead of waiting for a whole extra interval.
         phase = 'poll';
-        final deadline = DateTime.now().add(worker.interval);
+        var deadline = DateTime.now().add(worker.interval);
+        if (circuitOpenUntil != null &&
+            circuitOpenUntil.isAfter(DateTime.now()) &&
+            circuitOpenUntil.isBefore(deadline)) {
+          deadline = circuitOpenUntil;
+        }
         while (!control.stop && DateTime.now().isBefore(deadline)) {
           final remaining = deadline.difference(DateTime.now());
           final tick = remaining < const Duration(seconds: 15)
@@ -515,6 +528,7 @@ class SyncRuntimeService {
           if (control.stop) break;
           if (trigger != null) {
             phase = trigger == SyncTrigger.manual ? 'manual' : 'poll';
+            probe = trigger != SyncTrigger.manual;
             break;
           }
           if (!handler.active && !update(const SyncWaiting())) {

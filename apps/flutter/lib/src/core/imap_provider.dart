@@ -7,6 +7,14 @@ import 'mime_parser.dart';
 import 'models.dart';
 import 'thread.dart';
 
+/// Bounds for one IMAP connection. enough_mail leaves response timeouts
+/// unset by default, so a command on a half-open connection (after a
+/// network or proxy switch) would wait forever and stall the sync pass.
+/// Connect includes the server greeting, which enough_mail does not bound.
+const imapConnectTimeout = Duration(seconds: 30);
+const imapResponseTimeout = Duration(seconds: 90);
+const imapWriteTimeout = Duration(seconds: 30);
+
 /// IMAP provider, ported from pebble-mail/src/imap.rs on enough_mail.
 ///
 /// The sync-facing surface mirrors the Rust provider: connection with
@@ -95,6 +103,7 @@ bool isRetryableImapConnectionError(Object error) {
       lower.contains('tls close_notify') ||
       lower.contains('unexpected eof') ||
       lower.contains('unexpected-eof') ||
+      lower.contains('timeout') ||
       lower.contains('timed out') ||
       lower.trim() == 'not connected';
 }
@@ -272,11 +281,20 @@ bool isImapCommandRefusal(Object error) => error is ImapException;
 typedef ImapTokenRefresher = Future<String> Function();
 
 class ImapProvider implements ImapSyncProvider, ImapWriteProvider {
-  ImapProvider(this.config, {this.tokenRefresher});
+  ImapProvider(
+    this.config, {
+    this.tokenRefresher,
+    this.connectTimeout = imapConnectTimeout,
+    this.responseTimeout = imapResponseTimeout,
+    this.writeTimeout = imapWriteTimeout,
+  });
 
   @override
   final ImapConfig config;
   final ImapTokenRefresher? tokenRefresher;
+  final Duration connectTimeout;
+  final Duration responseTimeout;
+  final Duration writeTimeout;
 
   ImapClient? _client;
   String? _accessTokenOverride;
@@ -296,14 +314,18 @@ class ImapProvider implements ImapSyncProvider, ImapWriteProvider {
     }
     final client = ImapClient(
       isLogEnabled: false,
+      defaultWriteTimeout: writeTimeout,
+      defaultResponseTimeout: responseTimeout,
       onBadCertificate: config.acceptInvalidCerts ? (_) => true : null,
     );
     try {
-      await client.connectToServer(
-        config.host,
-        config.port,
-        isSecure: config.security == ImapSecurity.tls,
-      );
+      await client
+          .connectToServer(
+            config.host,
+            config.port,
+            isSecure: config.security == ImapSecurity.tls,
+          )
+          .timeout(connectTimeout);
       if (config.security == ImapSecurity.startTls) {
         await client.startTls();
       }
@@ -325,6 +347,9 @@ class ImapProvider implements ImapSyncProvider, ImapWriteProvider {
       try {
         await client.disconnect();
       } catch (_) {}
+      if (e is TimeoutException) {
+        throw ImapMailException('IMAP connect timed out');
+      }
       throw ImapMailException(e.toString());
     }
     _client = client;
@@ -357,7 +382,9 @@ class ImapProvider implements ImapSyncProvider, ImapWriteProvider {
     _mailboxes.clear();
     if (client != null) {
       try {
-        await client.logout();
+        // Logout is courtesy on a live session; on a dead connection the
+        // tagged reply never arrives, so keep cleanup short.
+        await client.logout().timeout(const Duration(seconds: 3));
       } catch (_) {}
       try {
         await client.disconnect();

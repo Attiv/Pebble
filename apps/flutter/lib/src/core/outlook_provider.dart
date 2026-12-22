@@ -34,6 +34,10 @@ class SyncCursorExpiredException implements Exception {
 }
 
 const graphApiBase = 'https://graph.microsoft.com/v1.0/me';
+
+/// Upper bound for one Graph request; see gmailRequestTimeout for why
+/// an unbounded request can stall a sync pass for good.
+const outlookRequestTimeout = Duration(seconds: 60);
 const graphMessageSelect =
     'id,subject,bodyPreview,body,from,toRecipients,ccRecipients,isRead,'
     'flag,isDraft,receivedDateTime,internetMessageId,conversationId,'
@@ -449,11 +453,17 @@ List<AttachmentData> graphAttachmentItemsToData(
 }
 
 class OutlookProvider {
-  OutlookProvider(String accessToken, this.accountId, {http.Client? client})
-    : _accessToken = accessToken,
-      _client = client ?? http.Client();
+  OutlookProvider(
+    String accessToken,
+    this.accountId, {
+    http.Client? client,
+    Duration? requestTimeout,
+  }) : _accessToken = accessToken,
+       _client = client ?? http.Client(),
+       _requestTimeout = requestTimeout ?? outlookRequestTimeout;
 
   final http.Client _client;
+  final Duration _requestTimeout;
   final String accountId;
   String _accessToken;
 
@@ -466,7 +476,9 @@ class OutlookProvider {
 
   Future<http.Response> get(String url) async {
     try {
-      return await _client.get(Uri.parse(url), headers: _headers);
+      return await _client
+          .get(Uri.parse(url), headers: _headers)
+          .timeout(_requestTimeout);
     } catch (e) {
       throw OutlookException('Graph API GET failed: $e');
     }
@@ -474,11 +486,13 @@ class OutlookProvider {
 
   Future<http.Response> postJson(String url, Object body) async {
     try {
-      return await _client.post(
-        Uri.parse(url),
-        headers: {..._headers, 'Content-Type': 'application/json'},
-        body: jsonEncode(body),
-      );
+      return await _client
+          .post(
+            Uri.parse(url),
+            headers: {..._headers, 'Content-Type': 'application/json'},
+            body: jsonEncode(body),
+          )
+          .timeout(_requestTimeout);
     } catch (e) {
       throw OutlookException('Graph API POST failed: $e');
     }
@@ -486,11 +500,13 @@ class OutlookProvider {
 
   Future<http.Response> patchJson(String url, Object body) async {
     try {
-      return await _client.patch(
-        Uri.parse(url),
-        headers: {..._headers, 'Content-Type': 'application/json'},
-        body: jsonEncode(body),
-      );
+      return await _client
+          .patch(
+            Uri.parse(url),
+            headers: {..._headers, 'Content-Type': 'application/json'},
+            body: jsonEncode(body),
+          )
+          .timeout(_requestTimeout);
     } catch (e) {
       throw OutlookException('Graph API PATCH failed: $e');
     }
@@ -498,7 +514,9 @@ class OutlookProvider {
 
   Future<http.Response> delete(String url) async {
     try {
-      return await _client.delete(Uri.parse(url), headers: _headers);
+      return await _client
+          .delete(Uri.parse(url), headers: _headers)
+          .timeout(_requestTimeout);
     } catch (e) {
       throw OutlookException('Graph API DELETE failed: $e');
     }

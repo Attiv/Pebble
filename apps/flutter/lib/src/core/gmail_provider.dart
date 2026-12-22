@@ -22,6 +22,11 @@ import 'thread.dart';
 /// Override with PEBBLE_GMAIL_REQUEST_INTERVAL_MS; 0 disables pacing.
 const gmailApiBase = 'https://www.googleapis.com/gmail/v1/users/me';
 
+/// Upper bound for one HTTP request. Without it a pooled connection that
+/// went silent after a network or proxy switch hangs the whole sync pass
+/// forever, and the worker never reaches its next poll or recovery trigger.
+const gmailRequestTimeout = Duration(seconds: 60);
+
 class GmailException implements Exception {
   GmailException(this.message, {this.statusCode, this.transport = false});
   final String message;
@@ -380,11 +385,16 @@ List<_AttachmentDescriptor> _collectAttachmentDescriptors(_GmailPayload payload)
 }
 
 class GmailProvider {
-  GmailProvider(String accessToken, {http.Client? client})
-    : _accessToken = accessToken,
-      _client = client ?? http.Client();
+  GmailProvider(
+    String accessToken, {
+    http.Client? client,
+    Duration? requestTimeout,
+  }) : _accessToken = accessToken,
+       _client = client ?? http.Client(),
+       _requestTimeout = requestTimeout ?? gmailRequestTimeout;
 
   final http.Client _client;
+  final Duration _requestTimeout;
   String _accessToken;
 
   String get token => _accessToken;
@@ -397,7 +407,9 @@ class GmailProvider {
   Future<http.Response> get(String url) async {
     await paceGmailRequest();
     try {
-      return await _client.get(Uri.parse(url), headers: _headers);
+      return await _client
+          .get(Uri.parse(url), headers: _headers)
+          .timeout(_requestTimeout);
     } catch (e) {
       throw GmailException('Gmail API request failed: $e', transport: true);
     }
@@ -406,11 +418,13 @@ class GmailProvider {
   Future<http.Response> postJson(String url, Object body) async {
     await paceGmailRequest();
     try {
-      return await _client.post(
-        Uri.parse(url),
-        headers: {..._headers, 'Content-Type': 'application/json'},
-        body: jsonEncode(body),
-      );
+      return await _client
+          .post(
+            Uri.parse(url),
+            headers: {..._headers, 'Content-Type': 'application/json'},
+            body: jsonEncode(body),
+          )
+          .timeout(_requestTimeout);
     } catch (e) {
       throw GmailException('Gmail API POST failed: $e');
     }
@@ -419,7 +433,9 @@ class GmailProvider {
   Future<http.Response> delete(String url) async {
     await paceGmailRequest();
     try {
-      return await _client.delete(Uri.parse(url), headers: _headers);
+      return await _client
+          .delete(Uri.parse(url), headers: _headers)
+          .timeout(_requestTimeout);
     } catch (e) {
       throw GmailException('Gmail API DELETE failed: $e');
     }
